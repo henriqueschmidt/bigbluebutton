@@ -39,7 +39,8 @@ import MediaStreamUtils from '/imports/utils/media-stream-utils';
 import { isMobile } from '/imports/utils/deviceInfo';
 import { LIVEKIT_AUDIO_PUBLISH_OPTIONS } from '/imports/ui/core/initial-values/meetingClientSettings';
 import originalAudio from './original-audio';
-import recordAudioEvent from './recording-events';
+import createAudioModeSubmitter from './audio-mode-submitter';
+import submitAudioEvent from './recording-events';
 import { consumeMuteCommand } from './mute-intent';
 
 const BRIDGE_NAME = 'livekit';
@@ -610,11 +611,15 @@ export default class LiveKitAudioBridge extends BaseAudioBridge {
     }, `LiveKit: microphone subscription status changed - ${trackSid} to ${status}`);
   }
 
-  private recordedMicrophoneMode?: string;
-
-  private queuedMicrophoneMode?: { key: string };
-
-  private microphoneModeRequests = Promise.resolve();
+  private readonly submitMicrophoneMode = createAudioModeSubmitter(
+    ({ mode, room }) => submitAudioEvent('AudioProcessingModeChangedEvent', mode, room),
+    (error, { mode, room }) => {
+      logger.warn({
+        logCode: 'livekit_audio_mode_submission_failed',
+        extraInfo: { room, mode, error: error instanceof Error ? error.message : String(error) },
+      }, 'Could not process queued audio mode submission');
+    },
+  );
 
   private recordMicrophoneMode(): void {
     // Mode history is part of desktop audio filter evaluation.
@@ -632,25 +637,17 @@ export default class LiveKitAudioBridge extends BaseAudioBridge {
     const [publication] = this.getLocalMicTrackPubs();
     const track = publication?.track?.mediaStreamTrack;
     if (!track) return;
-    const mode = getCapturedAudioMode(track);
-    const key = JSON.stringify([roomName, publication.trackSid, mode]);
-    if ((this.queuedMicrophoneMode?.key ?? this.recordedMicrophoneMode) === key) return;
-
-    // Submit changes in capture order and deduplicate only successful updates.
-    const update = { key };
-    this.queuedMicrophoneMode = update;
-    this.microphoneModeRequests = this.microphoneModeRequests.then(async () => {
-      if (this.recordedMicrophoneMode !== key
-        && await recordAudioEvent('AudioProcessingModeChangedEvent', mode, roomName)) {
-        this.recordedMicrophoneMode = key;
-      }
-      if (this.queuedMicrophoneMode === update) this.queuedMicrophoneMode = undefined;
+    this.submitMicrophoneMode({
+      room: roomName,
+      trackSid: publication.trackSid,
+      mode: getCapturedAudioMode(track),
     });
   }
 
   private stopOriginalAudio = (): void => originalAudio.setMicrophone();
 
   private syncOriginalAudio(): void {
+    // These lifecycle callbacks also track capture changes and retry unacknowledged submissions.
     this.recordMicrophoneMode();
     const room = this.activeMicRoom ?? this.primaryRoom;
     const track = this.publicationTrack;

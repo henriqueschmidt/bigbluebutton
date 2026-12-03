@@ -225,9 +225,10 @@ object UsersApp {
 }
 
 class UsersApp(
-    val liveMeeting: LiveMeeting,
-    val outGW:       OutMsgRouter,
-    val eventBus:    InternalEventBus
+    val liveMeeting:                       LiveMeeting,
+    val outGW:                             OutMsgRouter,
+    val eventBus:                          InternalEventBus,
+    private[users] val allowAudioModeEvent: (String, Long) => Boolean
 )(implicit val context: ActorContext)
 
   extends RegisterUserReqMsgHdlr

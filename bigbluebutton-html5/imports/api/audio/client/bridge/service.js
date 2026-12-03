@@ -16,13 +16,17 @@ import {
   setWasmProcessorEnabled,
 } from '/imports/ui/components/audio/audio-processor/service';
 import MediaStreamUtils from '/imports/utils/media-stream-utils';
+import audioProcessingModes from '../../../../../private/config/audio-processing-modes';
 
 const AUDIO_SESSION_NUM_KEY = 'AudioSessionNumber';
 const DEFAULT_INPUT_DEVICE_ID = '';
 const DEFAULT_OUTPUT_DEVICE_ID = '';
 const INPUT_DEVICE_ID_KEY = 'audioInputDeviceId';
 const OUTPUT_DEVICE_ID_KEY = 'audioOutputDeviceId';
-const AUDIO_PROCESSING_MODES = ['voiceIsolation', 'advanced', 'standard', 'original'];
+const {
+  selectable: AUDIO_PROCESSING_MODES,
+  browserFallback: BROWSER_FALLBACK_MODE,
+} = audioProcessingModes;
 const capturedAudioModes = new WeakMap();
 const MIN_WASM_PROCESSING_INTENSITY = 0;
 const MAX_WASM_PROCESSING_INTENSITY = 100;
@@ -308,7 +312,10 @@ const getAudioConstraints = (constraintFields = {}) => {
 };
 
 // check if wasm processing is enabled
-const isWasmProcessingEnabled = () => (getEffectiveAudioProcessingMode() === 'advanced' || getEffectiveAudioProcessingMode() === 'voiceIsolation') && isWasmProcessingConfigEnabled();
+const isWasmProcessingEnabled = () => {
+  const mode = getEffectiveAudioProcessingMode();
+  return (mode === 'advanced' || mode === 'voiceIsolation') && isWasmProcessingConfigEnabled();
+};
 
 const loadWasmProcessor = async () => {
   if (isAdvancedProcessingSupported()) {
@@ -371,7 +378,7 @@ const getCapturedAudioMode = (track) => {
     if (filtersDisabled) return mode;
   }
 
-  return 'browserFallback';
+  return BROWSER_FALLBACK_MODE;
 };
 
 const doGUM = async (
@@ -393,7 +400,7 @@ const doGUM = async (
   }
 
   const mode = getEffectiveAudioProcessingMode();
-  const wasmProcessingEnabled = mode === 'advanced' || mode === 'voiceIsolation';
+  const wasmProcessingEnabled = isWasmProcessingEnabled();
   // We want only echo-cancel on top of WASM
   if (wasmProcessingEnabled) {
     haveWasmProcessor = await loadWasmProcessor();
@@ -523,7 +530,7 @@ const doGUM = async (
   }, 'Audio getUserMedia succeeded');
 
   if (!haveWasmProcessor) {
-    return markCapturedAudioMode(stream, wasmProcessingEnabled ? 'browserFallback' : mode);
+    return markCapturedAudioMode(stream, wasmProcessingEnabled ? BROWSER_FALLBACK_MODE : mode);
   }
 
   // Setup the WASM processor stream, but if it fails for any reason, just return
@@ -574,7 +581,7 @@ const doGUM = async (
       },
     }, `createWasmProcessorStream failed: ${error?.message || 'unknown error'}`);
 
-    return markCapturedAudioMode(stream, 'browserFallback');
+    return markCapturedAudioMode(stream, BROWSER_FALLBACK_MODE);
   }
 };
 

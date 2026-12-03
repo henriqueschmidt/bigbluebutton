@@ -10,7 +10,8 @@ const RECORD_USER_AUDIO_EVENT = gql`
 
 type AudioEvent = 'AudioProcessingModeChangedEvent';
 
-export default async function recordAudioEvent(event: AudioEvent, mode: string, room: string): Promise<boolean> {
+// GraphQL acknowledges publication to Redis. The Akka recorder runs asynchronously.
+export default async function submitAudioEvent(event: AudioEvent, mode: string, room: string): Promise<boolean> {
   try {
     const { data } = await apolloContextHolder.getClient().mutate<{ userRecordAudioEvent: boolean }>({
       mutation: RECORD_USER_AUDIO_EVENT,
@@ -21,8 +22,10 @@ export default async function recordAudioEvent(event: AudioEvent, mode: string, 
   } catch (error) {
     logger.warn({
       logCode: 'audio_recording_event_failed',
-      extraInfo: { event, error: (error as Error).message },
-    }, 'Could not record audio event');
+      extraInfo: {
+        event, room, mode, error: error instanceof Error ? error.message : String(error),
+      },
+    }, 'Could not submit audio recording event');
     return false;
   }
 }
