@@ -6,24 +6,62 @@ runs:
     - name: Prepare artifacts (configs and logs)
       shell: bash
       run: |
-        sudo -i <<EOF
-        mkdir -p configs
-        cp /etc/haproxy/haproxy.cfg configs/haproxy.cfg
-        touch /etc/bigbluebutton/turn-stun-servers.xml
-        cp /etc/bigbluebutton/turn-stun-servers.xml configs/turn-stun-servers.xml
-        cp /opt/freeswitch/etc/freeswitch/vars.xml configs/freeswitch_vars.xml
-        cp /opt/freeswitch/etc/freeswitch/sip_profiles/external.xml configs/freeswitch_sip_profiles_external.xml
-        cp /etc/bigbluebutton/bbb-apps-akka.conf configs/bbb-apps-akka.conf
-        cp /etc/bigbluebutton/bbb-fsesl-akka.conf configs/bbb-fsesl-akka.conf
-        cp /etc/bigbluebutton/bbb-html5.yml configs/bbb-html5.yml
-        cp /etc/bigbluebutton/bbb-web.properties configs/bbb-web.properties
-        cp /etc/bigbluebutton/bigbluebutton-release configs/bigbluebutton-release
-        cp /etc/bigbluebutton/turn-stun-servers.xml configs/turn-stun-servers.xml
-        cp /usr/local/bigbluebutton/bbb-webrtc-sfu/config/default.yml configs/bbb-webrtc-sfu-default.yml
-        cp /etc/bbb-webrtc-recorder/bbb-webrtc-recorder.yml configs/bbb-webrtc-recorder-default.yml
-        cp /etc/hosts /configs/hosts
-        mv configs "$GITHUB_WORKSPACE/configs"
-        chmod a+r -R "$GITHUB_WORKSPACE/configs"
-        bbb-conf --zip
-        ls -t /root/*.tar.gz | head -1 | xargs -I '{}' cp '{}' "$GITHUB_WORKSPACE/bbb-logs.tar.gz"
+        sudo env GITHUB_WORKSPACE="$GITHUB_WORKSPACE" bash -euo pipefail <<'EOF'
+        rm -rf "$GITHUB_WORKSPACE/configs" "$GITHUB_WORKSPACE/bbb-logs.tar.gz"
+        mkdir -p "$GITHUB_WORKSPACE/configs"
+
+        copy_if_exists() {
+          local src="$1"
+          local dst="$2"
+          if [ -f "$src" ]; then
+            cp "$src" "$dst"
+          fi
+        }
+
+        if [ -d /var/lib/machines/bbb ] && systemctl is-active --quiet systemd-nspawn@bbb.service; then
+          ROOT=/var/lib/machines/bbb
+          copy_if_exists "$ROOT/etc/haproxy/haproxy.cfg" "$GITHUB_WORKSPACE/configs/haproxy.cfg"
+          copy_if_exists "$ROOT/etc/bigbluebutton/turn-stun-servers.xml" "$GITHUB_WORKSPACE/configs/turn-stun-servers.xml"
+          copy_if_exists "$ROOT/opt/freeswitch/etc/freeswitch/vars.xml" "$GITHUB_WORKSPACE/configs/freeswitch_vars.xml"
+          copy_if_exists "$ROOT/opt/freeswitch/etc/freeswitch/sip_profiles/external.xml" "$GITHUB_WORKSPACE/configs/freeswitch_sip_profiles_external.xml"
+          copy_if_exists "$ROOT/etc/bigbluebutton/bbb-apps-akka.conf" "$GITHUB_WORKSPACE/configs/bbb-apps-akka.conf"
+          copy_if_exists "$ROOT/etc/bigbluebutton/bbb-fsesl-akka.conf" "$GITHUB_WORKSPACE/configs/bbb-fsesl-akka.conf"
+          copy_if_exists "$ROOT/etc/bigbluebutton/bbb-html5.yml" "$GITHUB_WORKSPACE/configs/bbb-html5.yml"
+          copy_if_exists "$ROOT/etc/bigbluebutton/bbb-web.properties" "$GITHUB_WORKSPACE/configs/bbb-web.properties"
+          copy_if_exists "$ROOT/etc/bigbluebutton/bigbluebutton-release" "$GITHUB_WORKSPACE/configs/bigbluebutton-release"
+          copy_if_exists "$ROOT/usr/local/bigbluebutton/bbb-webrtc-sfu/config/default.yml" "$GITHUB_WORKSPACE/configs/bbb-webrtc-sfu-default.yml"
+          copy_if_exists "$ROOT/etc/bbb-webrtc-recorder/bbb-webrtc-recorder.yml" "$GITHUB_WORKSPACE/configs/bbb-webrtc-recorder-default.yml"
+          copy_if_exists "$ROOT/etc/hosts" "$GITHUB_WORKSPACE/configs/container_hosts"
+          copy_if_exists /etc/hosts "$GITHUB_WORKSPACE/configs/hosts"
+          chmod a+rX -R "$GITHUB_WORKSPACE/configs"
+
+          systemd-run --machine=bbb --pipe --wait --collect /usr/bin/bbb-conf --zip || true
+          latest=$(ls -t "$ROOT"/root/*.tar.gz 2>/dev/null | head -1 || true)
+          if [ -n "$latest" ]; then
+            cp "$latest" "$GITHUB_WORKSPACE/bbb-logs.tar.gz"
+            chmod a+r "$GITHUB_WORKSPACE/bbb-logs.tar.gz"
+          fi
+        else
+          copy_if_exists /etc/haproxy/haproxy.cfg "$GITHUB_WORKSPACE/configs/haproxy.cfg"
+          touch /etc/bigbluebutton/turn-stun-servers.xml 2>/dev/null || true
+          copy_if_exists /etc/bigbluebutton/turn-stun-servers.xml "$GITHUB_WORKSPACE/configs/turn-stun-servers.xml"
+          copy_if_exists /opt/freeswitch/etc/freeswitch/vars.xml "$GITHUB_WORKSPACE/configs/freeswitch_vars.xml"
+          copy_if_exists /opt/freeswitch/etc/freeswitch/sip_profiles/external.xml "$GITHUB_WORKSPACE/configs/freeswitch_sip_profiles_external.xml"
+          copy_if_exists /etc/bigbluebutton/bbb-apps-akka.conf "$GITHUB_WORKSPACE/configs/bbb-apps-akka.conf"
+          copy_if_exists /etc/bigbluebutton/bbb-fsesl-akka.conf "$GITHUB_WORKSPACE/configs/bbb-fsesl-akka.conf"
+          copy_if_exists /etc/bigbluebutton/bbb-html5.yml "$GITHUB_WORKSPACE/configs/bbb-html5.yml"
+          copy_if_exists /etc/bigbluebutton/bbb-web.properties "$GITHUB_WORKSPACE/configs/bbb-web.properties"
+          copy_if_exists /etc/bigbluebutton/bigbluebutton-release "$GITHUB_WORKSPACE/configs/bigbluebutton-release"
+          copy_if_exists /usr/local/bigbluebutton/bbb-webrtc-sfu/config/default.yml "$GITHUB_WORKSPACE/configs/bbb-webrtc-sfu-default.yml"
+          copy_if_exists /etc/bbb-webrtc-recorder/bbb-webrtc-recorder.yml "$GITHUB_WORKSPACE/configs/bbb-webrtc-recorder-default.yml"
+          copy_if_exists /etc/hosts "$GITHUB_WORKSPACE/configs/hosts"
+          chmod a+rX -R "$GITHUB_WORKSPACE/configs"
+
+          bbb-conf --zip || true
+          latest=$(ls -t /root/*.tar.gz 2>/dev/null | head -1 || true)
+          if [ -n "$latest" ]; then
+            cp "$latest" "$GITHUB_WORKSPACE/bbb-logs.tar.gz"
+            chmod a+r "$GITHUB_WORKSPACE/bbb-logs.tar.gz"
+          fi
+        fi
         EOF

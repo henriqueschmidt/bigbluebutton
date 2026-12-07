@@ -1,0 +1,130 @@
+name: "Build BBB Rootfs"
+description: "Install BigBlueButton once inside a systemd-nspawn container and upload the archived rootfs for test shards"
+inputs:
+  artifacts-run-id:
+    description: "Workflow run whose all-bbb-artifacts packages to install (default: the current run)"
+    required: false
+    default: ""
+  github-token:
+    description: "Token that can read the artifacts of that run (needed with artifacts-run-id)"
+    required: false
+    default: ""
+  bbb-web-properties:
+    description: "Lines to append to /etc/bigbluebutton/bbb-web.properties before the services restart (default: none)"
+    required: false
+    default: ""
+  artifact-name:
+    description: "Artifact name for the archived BBB container rootfs"
+    required: false
+    default: "bbb-rootfs"
+  retention-days:
+    description: "Retention period (in days) for the archived BBB rootfs artifact"
+    required: false
+    default: "1"
+  save-apt-cache:
+    description: "Whether to save the updated APT package cache after installing BBB"
+    required: false
+    default: "false"
+runs:
+  using: "composite"
+  steps:
+    - name: Ensure host tools and check disk space
+      shell: bash
+      run: |
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" ensure-host-tools
+        df -h /
+        if [ "${{ runner.environment }}" = "github-hosted" ]; then
+          avail_gb=$(df -BG --output=avail / | tail -n 1 | tr -dc '0-9')
+          if [ "${avail_gb:-0}" -lt 14 ]; then
+            echo "Free disk space is ${avail_gb}G (< 14G); removing /usr/share/dotnet and /opt/ghc"
+            sudo rm -rf /usr/share/dotnet /opt/ghc
+            df -h /
+          fi
+        fi
+    - name: Download all BBB artifacts
+      uses: actions/download-artifact@v7
+      with:
+        name: all-bbb-artifacts
+        path: ${{ runner.temp }}/bbb-artifacts
+        run-id: ${{ inputs.artifacts-run-id || github.run_id }}
+        github-token: ${{ inputs.github-token }}
+    - name: Stage BBB artifacts in /artifacts
+      shell: bash
+      run: |
+        sudo rm -rf /artifacts
+        sudo mv "${{ runner.temp }}/bbb-artifacts" /artifacts
+        ls -la /artifacts
+    - name: LIBREOFFICE CACHE - Set cache-key vars
+      shell: bash
+      run: |
+        echo "BBB_LIBREOFFICE_IMAGE_NAME=$(head -n 1 "$GITHUB_WORKSPACE/bbb-libreoffice/docker/Dockerfile" | cut -d ' ' -f 2)" >> "$GITHUB_ENV"
+    - name: LIBREOFFICE CACHE - Restore bbb-libreoffice.tar from cache
+      id: libreoffice-cache
+      uses: actions/cache/restore@v5
+      with:
+        path: bbb-libreoffice.tar
+        key: ${{ env.BBB_LIBREOFFICE_IMAGE_NAME }}
+    - name: LIBREOFFICE CACHE - Load docker image from bbb-libreoffice.tar
+      shell: bash
+      if: steps.libreoffice-cache.outputs.cache-hit == 'true'
+      run: |
+        docker load -i "$GITHUB_WORKSPACE/bbb-libreoffice.tar"
+        rm -f "$GITHUB_WORKSPACE/bbb-libreoffice.tar"
+    - name: APT CACHE - Prepare directory and permissions
+      shell: bash
+      run: |
+        sudo mkdir -p /var/cache/apt/archives/partial
+        sudo chown -R "$USER:$USER" /var/cache/apt
+        sudo chmod -R u+rwX /var/cache/apt
+    - name: APT CACHE - Restore from cache (if exists)
+      uses: actions/cache/restore@v5
+      with:
+        path: /var/cache/apt/archives
+        key: ${{ runner.os }}-apt-${{ hashFiles('bigbluebutton-config/bigbluebutton-release') }}
+        restore-keys: |
+          ${{ runner.os }}-apt-${{ hashFiles('bigbluebutton-config/bigbluebutton-release') }}
+    - name: Bootstrap container and install BBB
+      shell: bash
+      env:
+        BBB_WEB_PROPERTIES: ${{ inputs.bbb-web-properties }}
+      run: |
+        props_file=$(mktemp)
+        trap 'rm -f "$props_file"' EXIT
+        printf '%s\n' "$BBB_WEB_PROPERTIES" > "$props_file"
+
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" setup-host-network
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" bootstrap-rootfs
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" write-nspawn-config --install
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" start
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" install-bbb "$props_file"
+    - name: APT CACHE - Check for changes using packages hash
+      if: inputs.save-apt-cache == 'true'
+      id: apt-manifest
+      shell: bash
+      run: |
+        sudo chown -R "$USER:$USER" /var/cache/apt/archives || true
+        sudo chmod 755 /var/cache/apt/archives /var/cache/apt/archives/partial 2>/dev/null || true
+        hash=$(find /var/cache/apt/archives -type f -name '*.deb' \
+                 | sort \
+                 | sha256sum \
+                 | cut -d' ' -f1)
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+    - name: APT CACHE - Upload new packages (if changed)
+      if: inputs.save-apt-cache == 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: /var/cache/apt/archives
+        key: ${{ runner.os }}-apt-${{ hashFiles('bigbluebutton-config/bigbluebutton-release') }}-${{ steps.apt-manifest.outputs.hash }}
+    - name: Free temporary install inputs and archive BBB rootfs
+      shell: bash
+      run: |
+        sudo rm -rf /artifacts
+        sudo rm -f /var/cache/apt/archives/*.deb
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" pack "${{ runner.temp }}/bbb-rootfs.tar.zst"
+    - name: Upload BBB rootfs artifact
+      uses: actions/upload-artifact@v6
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ runner.temp }}/bbb-rootfs.tar.zst
+        compression-level: 0
+        retention-days: ${{ inputs.retention-days }}

@@ -1,0 +1,83 @@
+name: "Start BBB Rootfs"
+description: "Restore the pre-installed BigBlueButton systemd-nspawn rootfs artifact and boot it on a test shard"
+inputs:
+  artifact-name:
+    description: "Artifact name of the archived BBB container rootfs"
+    required: false
+    default: "bbb-rootfs"
+  artifacts-run-id:
+    description: "Workflow run whose BBB rootfs artifact to restore (default: the current run)"
+    required: false
+    default: ""
+  github-token:
+    description: "Token that can read the artifacts of that run (needed with artifacts-run-id)"
+    required: false
+    default: ""
+  bbb-web-properties:
+    description: "Lines to append to /etc/bigbluebutton/bbb-web.properties before booting the container (default: none)"
+    required: false
+    default: ""
+  bind-workspace:
+    description: "Whether to bind-mount $GITHUB_WORKSPACE into the container at the same path"
+    required: false
+    default: "false"
+runs:
+  using: "composite"
+  steps:
+    - name: LIBREOFFICE CACHE - Set cache-key vars
+      shell: bash
+      run: |
+        echo "BBB_LIBREOFFICE_IMAGE_NAME=$(head -n 1 "$GITHUB_WORKSPACE/bbb-libreoffice/docker/Dockerfile" | cut -d ' ' -f 2)" >> "$GITHUB_ENV"
+    - name: LIBREOFFICE CACHE - Restore bbb-libreoffice.tar from cache
+      id: libreoffice-cache
+      uses: actions/cache/restore@v5
+      with:
+        path: bbb-libreoffice.tar
+        key: ${{ env.BBB_LIBREOFFICE_IMAGE_NAME }}
+    - name: Download BBB rootfs artifact
+      uses: actions/download-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ runner.temp }}/bbb-rootfs
+        run-id: ${{ inputs.artifacts-run-id || github.run_id }}
+        github-token: ${{ inputs.github-token }}
+    - name: Restore BBB rootfs and prepare LibreOffice Docker image
+      shell: bash
+      env:
+        LIBREOFFICE_CACHE_HIT: ${{ steps.libreoffice-cache.outputs.cache-hit }}
+        BBB_WEB_PROPERTIES: ${{ inputs.bbb-web-properties }}
+      run: |
+        props_file=$(mktemp)
+        trap 'rm -f "$props_file"' EXIT
+        printf '%s\n' "$BBB_WEB_PROPERTIES" > "$props_file"
+
+        # Overlap docker load of bbb-libreoffice.tar with host tool setup and rootfs extraction.
+        docker_load_pid=""
+        if [ "$LIBREOFFICE_CACHE_HIT" = "true" ] && [ -f "$GITHUB_WORKSPACE/bbb-libreoffice.tar" ]; then
+          (
+            docker load -i "$GITHUB_WORKSPACE/bbb-libreoffice.tar"
+            rm -f "$GITHUB_WORKSPACE/bbb-libreoffice.tar"
+          ) &
+          docker_load_pid=$!
+        fi
+
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" ensure-host-tools
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" unpack "${{ runner.temp }}/bbb-rootfs/bbb-rootfs.tar.zst" "$props_file"
+
+        if [ -n "$docker_load_pid" ]; then
+          wait "$docker_load_pid"
+        fi
+        docker build -t bbb-soffice /var/lib/machines/bbb/usr/share/bbb-libreoffice/docker
+    - name: Boot BBB container and wait until ready
+      shell: bash
+      env:
+        BIND_WORKSPACE: ${{ inputs.bind-workspace }}
+      run: |
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" setup-host-network
+        nspawn_args=()
+        if [ "$BIND_WORKSPACE" = "true" ]; then
+          nspawn_args+=(--bind-workspace "$GITHUB_WORKSPACE")
+        fi
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" write-nspawn-config "${nspawn_args[@]}"
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" start
+        "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" wait-ready

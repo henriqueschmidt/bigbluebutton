@@ -23,6 +23,9 @@ prefixes=(
   bigbluebutton-tests/presentation-conversion/
   bigbluebutton-tests/playwright/core/media/
   .github/scripts/presentation-conversion-gate.sh
+  .github/scripts/bbb-container.sh
+  .github/actions/build-bbb-rootfs/
+  .github/actions/start-bbb-rootfs/
   .github/workflows/automated-tests.yml
 )
 

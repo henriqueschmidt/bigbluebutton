@@ -514,10 +514,49 @@ jobs:
             artifacts_bbb-html5
             artifacts_others
           failOnError: false
-  install-and-run-bbb-tests:
+  install-bbb:
     needs:
       - unify-artifacts
       - bbb-libreoffice-image
+      - detect-presentation-conversion-changes
+    if: github.event_name != 'workflow_dispatch' || inputs.jobs == 'all' || needs.detect-presentation-conversion-changes.outputs.run == 'true'
+    runs-on: ${{ vars.CI_HEAVY_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout PR's source merged into its target branch
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v5
+        with:
+          ref: refs/pull/${{ github.event.number }}/merge
+      - name: Checkout commit/branch
+        if: github.event_name != 'pull_request'
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref }}
+      - name: Install BBB once and archive rootfs
+        uses: ./.github/actions/build-bbb-rootfs
+        with:
+          save-apt-cache: ${{ github.event_name != 'pull_request' }}
+      - if: failure()
+        name: Prepare artifacts
+        uses: ./.github/actions/prepare-artifacts
+      - if: failure()
+        name: Upload bbb-configs artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: bbb-configs-install
+          path: configs
+          if-no-files-found: ignore
+      - if: failure()
+        name: Upload bbb-logs artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: bbb-logs-install
+          path: ./bbb-logs.tar.gz
+          if-no-files-found: ignore
+  install-and-run-bbb-tests:
+    needs:
+      - install-bbb
     if: github.event_name != 'workflow_dispatch' || inputs.jobs == 'all'
     runs-on: ${{ vars.CI_HEAVY_RUNNER || 'ubuntu-24.04' }}
     strategy:
@@ -538,9 +577,9 @@ jobs:
         uses: actions/checkout@v5
         with:
           ref: ${{ github.ref }}
-      - name: Install BBB
-        timeout-minutes: 60
-        uses: ./.github/actions/install-bbb
+      - name: Start BBB
+        timeout-minutes: 20
+        uses: ./.github/actions/start-bbb-rootfs
       - uses: actions/setup-node@v5
         name: PLAYWRIGHT CACHE - Restore Playwright node modules from cache
         with:
@@ -634,24 +673,6 @@ jobs:
         with:
           name: bbb-logs-${{ env.MATRIX_SHARD_UNDERSCORED }}
           path: ./bbb-logs.tar.gz
-      - name: APT CACHE - Check for changes using packages hash
-        if: success() && matrix.shard == 1 && github.event_name != 'pull_request'
-        id: apt-manifest
-        shell: bash
-        run: |
-          sudo chown -R "$USER:$USER" /var/cache/apt/archives || true
-          sudo chmod 755 /var/cache/apt/archives /var/cache/apt/archives/partial 2>/dev/null || true
-          hash=$(find /var/cache/apt/archives -type f -name '*.deb' \
-                   | sort \
-                   | sha256sum \
-                   | cut -d' ' -f1)
-          echo "hash=$hash" >> $GITHUB_OUTPUT
-      - name: APT CACHE - Upload new packages (if changed)
-        if: success() && matrix.shard == 1 && github.event_name != 'pull_request'
-        uses: actions/cache/save@v5
-        with:
-          path: /var/cache/apt/archives
-          key: ${{ runner.os }}-apt-${{ hashFiles('bigbluebutton-config/bigbluebutton-release') }}-${{ steps.apt-manifest.outputs.hash }}
   push-debs-to-package-repo:
     needs: unify-artifacts
     if: github.event_name == 'push'
@@ -692,8 +713,7 @@ jobs:
             "sudo -u aptrepo /usr/local/bin/repo-process-incoming $CODENAME"
   install-and-run-plugin-tests:
     needs:
-      - unify-artifacts
-      - bbb-libreoffice-image
+      - install-bbb
     if: github.event_name != 'workflow_dispatch' || inputs.jobs == 'all'
     runs-on: ${{ vars.CI_HEAVY_RUNNER || 'ubuntu-24.04' }}
     strategy:
@@ -723,9 +743,9 @@ jobs:
         uses: actions/checkout@v5
         with:
           ref: ${{ github.ref }}
-      - name: Install BBB
-        timeout-minutes: 60
-        uses: ./.github/actions/install-bbb
+      - name: Start BBB
+        timeout-minutes: 20
+        uses: ./.github/actions/start-bbb-rootfs
       # PLUGIN_SDK_REPOSITORY, as owner/name, lets a fork use its own SDK copy.
       - name: Extract download URL of the SDK version information from bigbluebutton-html5/package.json
         working-directory: ./bigbluebutton-html5
@@ -1144,8 +1164,7 @@ jobs:
   install-and-run-presentation-conversion-tests:
     needs:
       - detect-presentation-conversion-changes
-      - unify-artifacts
-      - bbb-libreoffice-image
+      - install-bbb
     if: needs.detect-presentation-conversion-changes.outputs.run == 'true'
     runs-on: ${{ vars.CI_HEAVY_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 180
@@ -1168,19 +1187,11 @@ jobs:
         uses: actions/checkout@v5
         with:
           ref: ${{ github.ref }}
-      - name: Install BBB
-        timeout-minutes: 60
-        uses: ./.github/actions/install-bbb
-      - name: Let bbb-web download URL documents from this host
-        run: |
-          echo "fetchUrlAllowedLocalHosts=bbb-ci.test" | sudo tee -a /etc/bigbluebutton/bbb-web.properties
-          sudo systemctl restart bbb-web
-          for _ in $(seq 1 120); do
-            curl -sk --max-time 5 "${BBB_URL}api" | grep -q '<returncode>SUCCESS</returncode>' && exit 0
-            sleep 2
-          done
-          echo "bbb-web did not come back after the restart" >&2
-          exit 1
+      - name: Start BBB
+        timeout-minutes: 20
+        uses: ./.github/actions/start-bbb-rootfs
+        with:
+          bind-workspace: "true"
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -1196,20 +1207,40 @@ jobs:
           PC_BLESS_ALL: ${{ inputs.bless && '1' || '0' }}
         run: |
           set +e
-          if [ "$PC_BLESS_ALL" = 1 ]; then
-            for p in defaults rasterize-all low-thresholds tight-limits office-precheck; do bin/bless.sh "$p"; done
-            bin/restore-profile.sh
-            npx tsx src/cli/summarize.ts > /dev/null
-            rc=0
-          else
-            bin/run-all.sh
-            rc=$?
-          fi
-          cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" exec \
+            --working-directory="$GITHUB_WORKSPACE/bigbluebutton-tests/presentation-conversion" \
+            --setenv="NODE_EXTRA_CA_CERTS=$NODE_EXTRA_CA_CERTS" \
+            --setenv="BBB_URL=$BBB_URL" \
+            --setenv="BBB_SECRET=$BBB_SECRET" \
+            --setenv="CI=$CI" \
+            --setenv="PC_RUN_ID=$PC_RUN_ID" \
+            --setenv="PC_BLESS_ALL=$PC_BLESS_ALL" \
+            /bin/bash -c '
+              set +e
+              if [ "$PC_BLESS_ALL" = 1 ]; then
+                for p in defaults rasterize-all low-thresholds tight-limits office-precheck; do bin/bless.sh "$p"; done
+                bin/restore-profile.sh
+                npx tsx src/cli/summarize.ts > /dev/null
+                rc=0
+              else
+                bin/run-all.sh
+                rc=$?
+              fi
+              exit $rc
+            '
+          rc=$?
+          sudo chown -R "$(id -u):$(id -g)" work results playwright-report goldens 2>/dev/null || true
+          [ -f results/summary.md ] && cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
           exit $rc
       - name: Restore bbb-web.properties
         if: always()
-        run: bin/restore-profile.sh || true
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/bbb-container.sh" exec \
+            --working-directory="$GITHUB_WORKSPACE/bigbluebutton-tests/presentation-conversion" \
+            --setenv="NODE_EXTRA_CA_CERTS=$NODE_EXTRA_CA_CERTS" \
+            --setenv="BBB_URL=$BBB_URL" \
+            --setenv="BBB_SECRET=$BBB_SECRET" \
+            /bin/bash -c 'bin/restore-profile.sh || true'
       - name: Upload the report
         if: always()
         uses: actions/upload-artifact@v6
