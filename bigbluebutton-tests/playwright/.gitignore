@@ -6,6 +6,7 @@ playwright-report/
 blob-report/
 logs/
 dist/
+.ci-timings/
 
 # same-run visual baselines: whiteboardResize.ts writes these on every run
 # (Screenshot A) and compares the post-resize state against them within the

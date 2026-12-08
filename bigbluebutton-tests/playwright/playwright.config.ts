@@ -6,10 +6,14 @@ import { chromiumConfig } from './core/setup/browsersConfig';
 
 dotenv.config();
 
+const blobReporterOptions = process.env.PW_SHARD_INDEX ? { fileName: `report-${process.env.PW_SHARD_INDEX}.zip` } : {};
+
 export default defineConfig({
   workers: CI ? 1 : 2,
   timeout: 3 * 60 * 1000,
-  reporter: CI ? [['blob'], ['./core/setup/customReporter.ts']] : [['list'], ['html', { open: 'never' }]],
+  reporter: CI
+    ? [['blob', blobReporterOptions], ['./core/setup/customReporter.ts']]
+    : [['list'], ['html', { open: 'never' }]],
   reportSlowTests: null,
   forbidOnly: CI,
   retries: CI ? 1 : 0,

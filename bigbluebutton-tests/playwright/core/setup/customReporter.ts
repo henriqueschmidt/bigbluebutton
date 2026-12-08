@@ -1,6 +1,6 @@
 import { FullConfig, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
-import { appendFileSync } from 'fs';
-import { relative } from 'path';
+import { appendFileSync, mkdirSync, writeFileSync } from 'fs';
+import { dirname, relative } from 'path';
 
 const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
@@ -12,6 +12,8 @@ export default class CustomReporter implements Reporter {
   private config?: FullConfig;
 
   private readonly passedOnRetry: { title: string; firstFailure: string }[] = [];
+
+  private readonly timings = new Map<string, number>();
 
   onBegin(config: FullConfig): void {
     this.config = config;
@@ -30,6 +32,15 @@ export default class CustomReporter implements Reporter {
     }
 
     logTitle = logTitle.replace('@ci', '').trim();
+
+    if (status === 'passed') {
+      const [, project, , ...titles] = test.titlePath();
+      if (project && project !== 'setup') {
+        const file = relative(this.config?.rootDir || process.cwd(), test.location.file).replace(/\\/g, '/');
+        const testKey = [file, ...titles].join(' › ');
+        this.timings.set(testKey, Math.round(result.duration));
+      }
+    }
 
     if (status === 'failed' || status === 'timedOut') {
       const baseMessage = `${logTitle}\n${error?.stack || error?.message || 'Unknown error'}`;
@@ -59,11 +70,41 @@ export default class CustomReporter implements Reporter {
   }
 
   onEnd(): void {
+    const shard = this.config?.shard;
+    const shardLabel = shard ? `${shard.current}/${shard.total}` : process.env.PW_SHARD_LABEL;
+
+    const timingsOutput = process.env.PW_TIMINGS_OUTPUT;
+    if (timingsOutput && this.timings.size > 0) {
+      const tests: Record<string, number> = {};
+      let totalDurationMs = 0;
+      Array.from(this.timings.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .forEach(([key, durationMs]) => {
+          tests[key] = durationMs;
+          totalDurationMs += durationMs;
+        });
+      mkdirSync(dirname(timingsOutput), { recursive: true });
+      writeFileSync(
+        timingsOutput,
+        `${JSON.stringify(
+          {
+            version: 1,
+            shard: shardLabel || '1/1',
+            recordedAt: new Date().toISOString(),
+            testCount: this.timings.size,
+            totalDurationMs,
+            tests,
+          },
+          null,
+          2,
+        )}\n`,
+      );
+    }
+
     const summaryFile = process.env.GITHUB_STEP_SUMMARY;
     if (!summaryFile || this.passedOnRetry.length === 0) return;
-    const shard = this.config?.shard;
     const lines = [
-      `### Passed only on retry: ${this.passedOnRetry.length}${shard ? ` (shard ${shard.current}/${shard.total})` : ''}`,
+      `### Passed only on retry: ${this.passedOnRetry.length}${shardLabel ? ` (shard ${shardLabel})` : ''}`,
       '',
       'These tests failed their first attempt and passed the retry, so the job stays green.',
       'A test that is new to this list may be flakiness brought in by the change under test.',

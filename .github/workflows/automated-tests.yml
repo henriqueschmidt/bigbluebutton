@@ -566,6 +566,15 @@ jobs:
           sudo mkdir -p /var/www/bigbluebutton-default/assets/plugins
           echo "{\"name\":\"E2eStubPlugin\",\"javascriptEntrypointUrl\":\"E2eStubPlugin.js\",\"requiredSdkVersion\":\"$SDK_VERSION\"}" \
             | sudo tee /var/www/bigbluebutton-default/assets/plugins/E2eStubPlugin.json > /dev/null
+      - name: PLAYWRIGHT TIMINGS - Restore duration history from cache
+        uses: actions/cache/restore@v5
+        with:
+          path: bigbluebutton-tests/playwright/.ci-timings/playwright-timings.json
+          key: playwright-timings-v1-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            playwright-timings-v1-${{ github.ref_name }}-
+            playwright-timings-v1-${{ github.base_ref || github.ref_name }}-
+            playwright-timings-v1-
       - name: Run tests
         working-directory: ./bigbluebutton-tests/playwright
         timeout-minutes: 40
@@ -575,7 +584,19 @@ jobs:
           BBB_URL: https://bbb-ci.test/bigbluebutton/
           BBB_SECRET: bbbci
           PLUGIN_STUB_MANIFEST_URL: https://bbb-ci.test/plugins/E2eStubPlugin.json
-        run: npm run test-chromium-ci -- --shard=${{ env.shard }}
+          PW_SHARD_INDEX: ${{ matrix.shard }}
+          PW_SHARD_LABEL: ${{ env.shard }}
+          PW_TIMINGS_OUTPUT: .ci-timings/shard-${{ matrix.shard }}.json
+        run: |
+          node core/scripts/shardBalancer.js \
+            --shard="${{ env.shard }}" \
+            --timings=.ci-timings/playwright-timings.json \
+            --out=.ci-timings/shard-tests.txt
+          if [ -s .ci-timings/shard-tests.txt ]; then
+            npm run test-chromium-ci -- --test-list=.ci-timings/shard-tests.txt
+          else
+            npm run test-chromium-ci -- --shard=${{ env.shard }}
+          fi
       - name: Run Firefox tests
         working-directory: ./bigbluebutton-tests/playwright
         if: |
@@ -619,6 +640,14 @@ jobs:
         with:
           name: browser-logs-${{ matrix.shard }}
           path: bigbluebutton-tests/playwright/logs
+      - if: always()
+        name: Upload shard test timings
+        uses: actions/upload-artifact@v6
+        with:
+          name: playwright-timings-${{ matrix.shard }}
+          path: bigbluebutton-tests/playwright/.ci-timings/shard-${{ matrix.shard }}.json
+          retention-days: 1
+          if-no-files-found: ignore
       - if: failure()
         name: Prepare artifacts
         uses: ./.github/actions/prepare-artifacts
@@ -1273,3 +1302,37 @@ jobs:
       - name: Merge and upload the blob reports
         if: ${{ fromJSON(env.hasFailure) && fromJSON(steps.check-blob-reports.outputs.result || 'false') }}
         uses: ./.github/actions/merge-and-upload-blob-reports
+      - name: PLAYWRIGHT TIMINGS - Restore previous duration history
+        if: needs.install-and-run-bbb-tests.result != 'skipped'
+        uses: actions/cache/restore@v5
+        with:
+          path: bigbluebutton-tests/playwright/.ci-timings/playwright-timings.json
+          key: playwright-timings-v1-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            playwright-timings-v1-${{ github.ref_name }}-
+            playwright-timings-v1-
+      - name: PLAYWRIGHT TIMINGS - Download shard timings
+        if: needs.install-and-run-bbb-tests.result != 'skipped'
+        uses: actions/download-artifact@v7
+        with:
+          pattern: playwright-timings-*
+          merge-multiple: true
+          path: bigbluebutton-tests/playwright/.ci-timings/shards
+      - name: PLAYWRIGHT TIMINGS - Merge and summarize durations
+        if: needs.install-and-run-bbb-tests.result != 'skipped'
+        id: merge-timings
+        working-directory: ./bigbluebutton-tests/playwright
+        run: |
+          node core/scripts/mergeTimings.js \
+            --input-dir=.ci-timings/shards \
+            --previous=.ci-timings/playwright-timings.json \
+            --out=.ci-timings/playwright-timings.json
+          if [ -s .ci-timings/playwright-timings.json ]; then
+            echo "has_timings=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: PLAYWRIGHT TIMINGS - Save updated duration history to cache
+        if: needs.install-and-run-bbb-tests.result != 'skipped' && github.event_name != 'pull_request' && steps.merge-timings.outputs.has_timings == 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: bigbluebutton-tests/playwright/.ci-timings/playwright-timings.json
+          key: playwright-timings-v1-${{ github.ref_name }}-${{ github.run_id }}
