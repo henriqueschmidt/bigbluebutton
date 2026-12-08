@@ -131,12 +131,13 @@ jobs:
           ./build/get_external_dependencies.sh
           echo "${{ matrix.build-list || matrix.package }}" | xargs -n 1 ./build/setup.sh
       - name: Include external dependency .debs in artifacts
+        if: matrix.package == 'bbb-playback-record'
         shell: bash
         run: |
           mkdir -p artifacts
           # Download external deps if not already present (e.g. from cache hit)
           if [ ! -d "bbb-presentation-video" ]; then
-            bash -xe bbb-presentation-video.placeholder.sh || true
+            bash -xe bbb-presentation-video.placeholder.sh
           fi
           # Copy any external dep .debs into artifacts
           for dir in bbb-presentation-video; do
