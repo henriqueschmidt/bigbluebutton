@@ -25,7 +25,7 @@ trait RecordUserAudioEventReqMsgHdlr {
         .exists(membership => membership.purpose == "breakout-listen" && membership.token.isDefined)
 
     val rejection = if (msg.body.event != "AudioProcessingModeChangedEvent") Some("unsupported event")
-    else if (!AudioProcessingModes.captured.contains(msg.body.mode)) Some("unsupported mode")
+    else if (!AudioProcessingModes.capturedModes.contains(msg.body.mode)) Some("unsupported mode")
     else if (!recorded) Some("target meeting is not recordable")
     else if (!authorized) Some("missing authorized breakout membership")
     else if (Users2x.findWithIntId(liveMeeting.users2x, userId).isEmpty) Some("unknown participant")
