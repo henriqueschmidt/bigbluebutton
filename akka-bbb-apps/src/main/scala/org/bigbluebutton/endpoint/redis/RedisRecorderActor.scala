@@ -5,6 +5,7 @@ import scala.collection.JavaConverters._
 import org.bigbluebutton.common2.msgs._
 import org.bigbluebutton.common2.redis.{ RedisConfig, RedisStorageProvider }
 import org.bigbluebutton.core.apps.groupchats.GroupChatApp
+import org.bigbluebutton.core.record.UserAudioProcessingModeRecordMsg
 import org.bigbluebutton.core.record.events._
 import org.apache.pekko.actor.Actor
 import org.apache.pekko.actor.ActorLogging
@@ -96,6 +97,7 @@ class RedisRecorderActor(
       case m: UserBroadcastCamStoppedEvtMsg         => handleUserBroadcastCamStoppedEvtMsg(m)
 
       // Voice
+      case m: UserAudioProcessingModeRecordMsg      => handleUserAudioProcessingModeRecordMsg(m)
       case m: UserJoinedVoiceConfToClientEvtMsg     => handleUserJoinedVoiceConfToClientEvtMsg(m)
       case m: UserLeftVoiceConfToClientEvtMsg       => handleUserLeftVoiceConfToClientEvtMsg(m)
       case m: UserMutedVoiceEvtMsg                  => handleUserMutedVoiceEvtMsg(m)
@@ -697,6 +699,14 @@ class RedisRecorderActor(
     ev.setTrack(msg.body.track)
 
     record(msg.header.meetingId, ev.toMap.asJava)
+  }
+
+  private def handleUserAudioProcessingModeRecordMsg(msg: UserAudioProcessingModeRecordMsg): Unit = {
+    val ev = new UserAudioRecordEvent()
+    ev.setMeetingId(msg.meetingId)
+    ev.setParticipant(msg.participant)
+    ev.setMode(msg.mode)
+    record(msg.meetingId, ev.toMap.asJava)
   }
 
   private def handleRecordingStatusChangedEvtMsg(msg: RecordingStatusChangedEvtMsg) {

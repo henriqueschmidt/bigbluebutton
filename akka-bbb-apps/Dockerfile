@@ -11,7 +11,7 @@ FROM java-base
 WORKDIR /usr/share/bbb-apps-akka
 
 COPY --from=build --chmod=755 /bbb-apps-akka/target/universal/stage .
-COPY --from=html5-config settings.yml /usr/share/bigbluebutton/html5-client/private/config/settings.yml
+COPY --from=html5-config settings.yml audio-processing-modes.json /usr/share/bigbluebutton/html5-client/private/config/
 # The client build id, as the html5 image stamps it
 ARG CLIENT_BUILD=0
 RUN sed -i "s/HTML5_CLIENT_VERSION/${CLIENT_BUILD}/" /usr/share/bigbluebutton/html5-client/private/config/settings.yml

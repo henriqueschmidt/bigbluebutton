@@ -140,7 +140,8 @@ class MeetingActor(
   val chatApp2x = new ChatApp2x
   val externalVideoApp2x = new ExternalVideoApp2x
   val padsApp2x = new PadsApp2x
-  val usersApp = new UsersApp(liveMeeting, outGW, eventBus)
+  private val audioModeEventLimiter = new AudioEventRateLimiter(audioModeEventMaxPerUser, audioModeEventWindowNanos)
+  val usersApp = new UsersApp(liveMeeting, outGW, eventBus, audioModeEventLimiter.allow)
   val groupChatApp = new GroupChatHdlrs
   val presentationPodsApp = new PresentationPodHdlrs
   val pollApp = new PollApp2x
@@ -507,6 +508,7 @@ class MeetingActor(
       case m: SetUserSpeechOptionsReqMsg   => usersApp.handleSetUserSpeechOptionsReqMsg(m)
       case m: GetRecordingStatusReqMsg     => usersApp.handleGetRecordingStatusReqMsg(m)
       case m: SetUserCaptionLocaleReqMsg   => usersApp.handleSetUserCaptionLocaleReqMsg(m)
+      case m: RecordUserAudioEventReqMsg   => usersApp.handleRecordUserAudioEventReqMsg(m, state)
       case m: SetUserClientSettingsReqMsg  => usersApp.handleSetUserClientSettingsReqMsg(m)
       case m: SetUserEchoTestRunningReqMsg => usersApp.handleSetUserEchoTestRunningReqMsg(m)
       case m: GenerateLiveKitTokenRespMsg  => handleGenerateLiveKitTokenRespMsg(m)

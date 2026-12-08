@@ -78,6 +78,10 @@ trait SystemConfiguration {
   // Keep these fallbacks non-zero: 0 disables the limit at the use sites.
   lazy val presUploadTokenMaxRequests = Try(config.getInt("apps.presentationUploadTokenMaxRequests")).getOrElse(20)
   lazy val presUploadTokenWindowSec = Try(config.getInt("apps.presentationUploadTokenWindowSec")).getOrElse(60)
+  lazy val audioModeEventMaxPerUser = Try(config.getInt("apps.audioModeEventMaxPerUser"))
+    .toOption.filter(_ > 0).getOrElse(8)
+  lazy val audioModeEventWindowNanos = Try(config.getDuration("apps.audioModeEventWindow", TimeUnit.NANOSECONDS))
+    .toOption.filter(_ > 0L).getOrElse(TimeUnit.SECONDS.toNanos(2))
   lazy val presMaxPerPod = Try(config.getInt("apps.presentationMaxPerPod")).getOrElse(50)
 
   // Redis server configuration

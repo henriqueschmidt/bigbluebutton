@@ -11,6 +11,7 @@
     "build": "NODE_ENV=production TARGET=default webpack --config webpack.config.js --mode production",
     "build-safari": "NODE_ENV=production TARGET=safari webpack --config webpack.config.js --mode production",
     "tscheck": "tsc",
+    "test:audio-mode-submitter": "node --test test/audio-mode-submitter.test.mjs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "lint:file": "eslint",

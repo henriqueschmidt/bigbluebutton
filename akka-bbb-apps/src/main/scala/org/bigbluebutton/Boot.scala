@@ -9,6 +9,7 @@ import org.bigbluebutton.core._
 import org.bigbluebutton.core.apps.WhiteboardModel
 import org.bigbluebutton.core.bus._
 import org.bigbluebutton.core.pubsub.senders.ReceivedJsonMsgHandlerActor
+import org.bigbluebutton.core.record.AudioProcessingModes
 import org.bigbluebutton.core2.AnalyticsActor
 import org.bigbluebutton.core2.FromAkkaAppsMsgSenderActor
 import org.bigbluebutton.endpoint.redis.{AppsRedisSubscriberActor, ExportAnnotationsActor, GraphqlConnectionsActor, LearningDashboardActor, RedisRecorderActor}
@@ -73,6 +74,7 @@ object Boot extends App with SystemConfiguration {
 
   ClientSettings.loadClientSettingsFromFile()
   WhiteboardModel.allowedAnnotationTypes
+  AudioProcessingModes.capturedModes
   recordingEventBus.subscribe(redisRecorderActor, outMessageChannel)
   val incomingJsonMessageBus = new IncomingJsonMessageBus
 
