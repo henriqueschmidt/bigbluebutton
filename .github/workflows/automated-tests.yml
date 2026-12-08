@@ -124,6 +124,20 @@ jobs:
         with:
           path: artifacts/
           key: ${{ runner.os }}-${{ matrix.package }}-${{ env.BIGBLUEBUTTON_RELEASE }}-commits-${{ env.CACHE_KEY_FILES }}-urls-${{ env.CACHE_KEY_URLS }}
+      # The sbt and Gradle builds download their libraries from Maven Central. The build script
+      # links their download folders into cache/, and these are the folders saved. The rest of
+      # cache/ (published build output, the Gradle daemon) is not a download and is left out.
+      - name: Handle Maven dependencies cache
+        if: ${{ steps.cache-action.outputs.cache-hit != 'true' && contains(fromJSON('["bbb-apps-akka","bbb-fsesl-akka","bbb-web"]'), matrix.package) }}
+        uses: actions/cache@v5
+        with:
+          path: |
+            cache/.coursier
+            cache/.sbt-boot
+            cache/.gradle/caches
+            cache/.gradle/wrapper
+          key: maven-deps-${{ matrix.package }}-${{ hashFiles('**/build.sbt', '**/project/*.sbt', '**/project/build.properties', '**/*.gradle', '**/gradle-wrapper.properties') }}
+          restore-keys: maven-deps-${{ matrix.package }}-
       - if: ${{ steps.cache-action.outputs.cache-hit != 'true' }}
         name: Generate artifacts
         shell: bash

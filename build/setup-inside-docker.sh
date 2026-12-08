@@ -26,6 +26,13 @@ for dir in .gradle .grails .ivy2 .m2; do
     ln -s "${SOURCE}/cache/${dir}" "/root/${dir}"
 done
 
+# sbt keeps what it downloads in these two folders; linking them into cache/ lets
+# the workflow save and restore them together with the folders above
+mkdir -p /root/.cache /root/.sbt
+mkdir -p "${SOURCE}/cache/.coursier" "${SOURCE}/cache/.sbt-boot"
+ln -s "${SOURCE}/cache/.coursier" /root/.cache/coursier
+ln -s "${SOURCE}/cache/.sbt-boot" /root/.sbt/boot
+
 # sbt fetches itself, its plugins and every build's libraries from Google's
 # mirror of Maven Central first, then from Central, since Central at times
 # refuses CI runners (a 429, or a 404 for a file it has) and the build then
