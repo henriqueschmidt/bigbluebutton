@@ -744,6 +744,10 @@ jobs:
       # Fixed slack added on top of the computed per-wave budget, covering the step's
       # own setup and the report handling around it.
       PLUGIN_BUDGET_BASE_MINUTES: 10
+      # Keep Playwright from garbage-collecting other suites' cached browsers when
+      # the SDK (or one official plugin) runs `playwright install` before later
+      # plugins have unpacked their node_modules/.links targets.
+      PLAYWRIGHT_SKIP_BROWSER_GC: 1
     steps:
       - name: Checkout PR's source merged into its target branch
         if: github.event_name == 'pull_request'
