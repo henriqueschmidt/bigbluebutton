@@ -137,16 +137,38 @@ runs:
         EOL
         systemctl daemon-reload
         '
-        # bbb-install.sh runs `apt-get dist-upgrade`, which also pulls the newest kernel and snapd
-        # when the runner image is behind Ubuntu (300+ MB, mostly kernel, on a stale image). The
-        # runner never reboots, so that download is wasted and, on a slow mirror, times the step out.
-        # linux-libc-dev stays upgradable: new build dependencies may require a newer one.
-        hold=$({ dpkg-query -W -f='${db:Status-Status} ${Package}\n' 'linux-*' snapd 2>/dev/null || true; } \
+        # bbb-install.sh runs `apt-get dist-upgrade`, which also pulls updates for
+        # preinstalled runner packages unrelated to BigBlueButton (kernel, snapd,
+        # powershell, kubectl, mysql, cloud CLIs, open-iscsi, etc.) when the runner
+        # image is behind Ubuntu. The runner never reboots and never uses those tools,
+        # so upgrading them wastes download bandwidth, unpack time, and APT cache space.
+        # Keep runtime libraries and BBB dependencies upgradable (libc6, libicu74,
+        # python3*, dbus, postgresql*, docker*, openjdk*, nodejs, nginx, linux-libc-dev).
+        hold=$({ dpkg-query -W -f='${db:Status-Status} ${Package}\n' \
+            'linux-*' snapd powershell kubectl 'mysql-*' 'libmysqlclient*' \
+            open-iscsi libopeniscsiusr azure-cli 'google-cloud-*' 'dotnet-*' 'aspnetcore-*' gh \
+            2>/dev/null || true; } \
           | awk '$1 == "installed" && $2 != "linux-libc-dev" { print $2 }')
         if [ -n "$hold" ]; then
           # shellcheck disable=SC2086
           sudo apt-mark hold $hold
         fi
+    - name: Tune dpkg and initramfs for ephemeral GitHub-hosted runner
+      if: runner.environment == 'github-hosted'
+      shell: bash
+      run: |
+        # Ephemeral GitHub-hosted VMs never reboot, so regenerating /boot/initrd.img-*
+        # during apt triggers wastes ~10s per runner.
+        if [ -f /etc/initramfs-tools/update-initramfs.conf ]; then
+          if grep -q '^update_initramfs=' /etc/initramfs-tools/update-initramfs.conf; then
+            sudo sed -i 's/^update_initramfs=.*/update_initramfs=no/' /etc/initramfs-tools/update-initramfs.conf
+          else
+            echo 'update_initramfs=no' | sudo tee -a /etc/initramfs-tools/update-initramfs.conf > /dev/null
+          fi
+        fi
+        # Skip per-file fsync() during dpkg unpack on ephemeral CI runners to avoid
+        # severe I/O stalls on noisy-neighbor SSDs (same setting Ubuntu Docker images ship).
+        echo 'force-unsafe-io' | sudo tee /etc/dpkg/dpkg.cfg.d/99-ci-unsafe-io > /dev/null
     # bbb-install.sh does not stop when apt can't reach the Ubuntu mirrors: apt-get update only
     # warns, and set -e is off inside main() (it runs as `main "$@" || exit 1`), so a failed
     # `apt-get install bigbluebutton` ends in an endless wait for bigbluebutton.properties until
