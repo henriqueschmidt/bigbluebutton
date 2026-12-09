@@ -557,6 +557,9 @@ jobs:
     env:
       shard: ${{ matrix.shard }}/8
       MATRIX_SHARD_UNDERSCORED: ${{ matrix.shard }}_8
+      # Without Playwright's built-in --shard flag, the blob reporter defaults to report.zip on every
+      # shard, which would collide when publish-report merges all blob-report-* artifacts.
+      PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.shard }}.zip
     steps:
       - name: Checkout PR's source merged into its target branch
         if: github.event_name == 'pull_request'
@@ -583,6 +586,13 @@ jobs:
         with:
           path: ~/.cache/ms-playwright/
           key: ${{ runner.os }}-playwright-chromium-bins-${{ hashFiles('bigbluebutton-tests/playwright/package-lock.json') }}
+      - name: PLAYWRIGHT CACHE - Restore shard timings from cache
+        uses: actions/cache/restore@v5
+        with:
+          path: bigbluebutton-tests/playwright/.shard-timings.json
+          key: ${{ runner.os }}-playwright-shard-timings-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-shard-timings-v1-
       - name: Install test dependencies
         working-directory: ./bigbluebutton-tests/playwright
         timeout-minutes: 25
@@ -605,7 +615,11 @@ jobs:
           BBB_URL: https://bbb-ci.test/bigbluebutton/
           BBB_SECRET: bbbci
           PLUGIN_STUB_MANIFEST_URL: https://bbb-ci.test/plugins/E2eStubPlugin.json
-        run: npm run test-chromium-ci -- --shard=${{ env.shard }}
+          PLAYWRIGHT_SHARD_TIMINGS_FILE: logs/shard-timings.json
+        run: |
+          shard_args_output=$(node core/scripts/balancePlaywrightShards.js select "${{ env.shard }}" .shard-timings.json)
+          mapfile -t shard_args <<< "$shard_args_output"
+          npm run test-chromium-ci -- "${shard_args[@]}"
       - name: Run Firefox tests
         working-directory: ./bigbluebutton-tests/playwright
         if: |
@@ -621,7 +635,9 @@ jobs:
           npx playwright install-deps firefox
           npx playwright install firefox
           find $HOME/.cache/ms-playwright -name libnssckbi.so -exec rm {} \; -exec ln -s /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-trust.so {} \;
-          npm run test-firefox-ci -- --shard=${{ env.shard }}
+          shard_args_output=$(node core/scripts/balancePlaywrightShards.js select "${{ env.shard }}" .shard-timings.json)
+          mapfile -t shard_args <<< "$shard_args_output"
+          npm run test-firefox-ci -- "${shard_args[@]}"
       - if: failure()
         name: Upload blob report to GitHub Actions Artifacts
         uses: actions/upload-artifact@v6
@@ -684,6 +700,32 @@ jobs:
         with:
           path: /var/cache/apt/archives
           key: ${{ runner.os }}-apt-${{ hashFiles('bigbluebutton-config/bigbluebutton-release') }}-${{ steps.apt-manifest.outputs.hash }}
+  # Merges per-spec passing runtimes from all 8 shards into the rolling cache for future runs.
+  update-playwright-shard-timings:
+    needs: install-and-run-bbb-tests
+    if: needs.install-and-run-bbb-tests.result == 'success'
+    runs-on: ${{ vars.CI_LIGHT_RUNNER || 'ubuntu-24.04' }}
+    steps:
+      - name: Checkout shard balancer script
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number) || github.ref }}
+          sparse-checkout: bigbluebutton-tests/playwright/core/scripts/balancePlaywrightShards.js
+          sparse-checkout-cone-mode: false
+      - name: Download shard log artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: browser-logs-[0-9]*
+          path: downloaded-shard-logs
+      - name: PLAYWRIGHT CACHE - Restore and save rolling shard timings
+        uses: actions/cache@v5
+        with:
+          path: bigbluebutton-tests/playwright/.shard-timings.json
+          key: ${{ runner.os }}-playwright-shard-timings-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-shard-timings-v1-
+      - name: Merge shard timings into rolling average
+        run: node bigbluebutton-tests/playwright/core/scripts/balancePlaywrightShards.js merge bigbluebutton-tests/playwright/.shard-timings.json downloaded-shard-logs
   push-debs-to-package-repo:
     needs: unify-artifacts
     if: github.event_name == 'push'
