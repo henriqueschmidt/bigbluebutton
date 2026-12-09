@@ -749,6 +749,10 @@ jobs:
       # Fixed slack added on top of the computed per-wave budget, covering the step's
       # own setup and the report handling around it.
       PLUGIN_BUDGET_BASE_MINUTES: 10
+      # Keep Playwright from garbage-collecting other suites' cached browsers when
+      # the SDK (or one official plugin) runs `playwright install` before later
+      # plugins have unpacked their node_modules/.links targets.
+      PLAYWRIGHT_SKIP_BROWSER_GC: 1
     steps:
       - name: Checkout PR's source merged into its target branch
         if: github.event_name == 'pull_request'
@@ -789,6 +793,14 @@ jobs:
           done
           echo "Samples with tests:$samples"
           echo "SAMPLES_WITH_TESTS=${samples# }" >> "$GITHUB_ENV"
+          # The SDK ships `.npmrc` with `PLAYWRIGHT_BROWSERS_PATH=0`, which forces
+          # Playwright to download Chromium into node_modules/playwright-core/.local-browsers
+          # on every run instead of using ~/.cache/ms-playwright. Pinning the path in
+          # $GITHUB_ENV takes precedence over npm_config_playwright_browsers_path across
+          # all steps (SDK and official plugins), and stripping it from .npmrc avoids
+          # npm warnings on every SDK command.
+          sed -i '/^PLAYWRIGHT_BROWSERS_PATH=/d' bigbluebutton-html-plugin-sdk/.npmrc 2>/dev/null || true
+          echo "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" >> "$GITHUB_ENV"
       - name: PLAYWRIGHT CACHE (Plugins SDK) - Restore Playwright node modules from cache
         uses: actions/setup-node@v5
         with:
@@ -797,58 +809,108 @@ jobs:
           cache-dependency-path: |
             bigbluebutton-tests/bigbluebutton-html-plugin-sdk/package-lock.json
             bigbluebutton-tests/bigbluebutton-html-plugin-sdk/samples/**/package-lock.json
+            .github/ci-tested-plugins.json
       - name: PLAYWRIGHT CACHE - Restore Playwright binaries from cache
         id: cache
         uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright/
-          key: ${{ runner.os }}-playwright-chromium-bins-${{ hashFiles('bigbluebutton-tests/bigbluebutton-html-plugin-sdk/package-lock.json') }}
+          key: ${{ runner.os }}-playwright-plugin-chromium-bins-${{ hashFiles('bigbluebutton-tests/bigbluebutton-html-plugin-sdk/package-lock.json', '.github/ci-tested-plugins.json') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-chromium-bins-${{ hashFiles('bigbluebutton-tests/playwright/package-lock.json') }}
       - name: Plugins SDK - Install node dependencies
         working-directory: ./bigbluebutton-tests/bigbluebutton-html-plugin-sdk
         run: |
           echo "Installing plugins SDK dependencies"
-          npm ci
+          npm ci --prefer-offline --no-audit --no-fund
       - name: Install sample plugin dependencies
         working-directory: ./bigbluebutton-tests/bigbluebutton-html-plugin-sdk
         run: |
           echo "Installing plugin samples dependencies"
+          LOG_DIR="$(mktemp -d)"
           for sample in $SAMPLES_WITH_TESTS; do
-            if [ -d "./samples/$sample" ]; then
-              echo "Installing dependencies for sample: $sample"
-              cd "./samples/$sample"
-              npm ci
-              cd - > /dev/null
-            else
+            if [ ! -d "./samples/$sample" ]; then
               echo "Sample not found: $sample"
+              continue
+            fi
+            while [ "$(jobs -rp | wc -l)" -ge 4 ]; do
+              wait -n || true
+            done
+            {
+              status=0
+              (
+                cd "./samples/$sample" \
+                  && npm ci --prefer-offline --no-audit --no-fund
+              ) > "$LOG_DIR/$sample.log" 2>&1 || status=$?
+              echo "$status" > "$LOG_DIR/$sample.status"
+            } &
+          done
+          wait || true
+
+          overall_exit=0
+          for sample in $SAMPLES_WITH_TESTS; do
+            [ -d "./samples/$sample" ] || continue
+            status="$(cat "$LOG_DIR/$sample.status" 2>/dev/null || echo 1)"
+            echo "::group::Install sample: $sample (exit $status)"
+            cat "$LOG_DIR/$sample.log" 2>/dev/null || true
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::Failed to install dependencies for sample: $sample (exit $status)"
+              overall_exit=1
             fi
           done
+          rm -rf "$LOG_DIR"
+          exit "$overall_exit"
       - name: Build plugins SDK and publish to samples
         working-directory: ./bigbluebutton-tests/bigbluebutton-html-plugin-sdk
         run: |
-          npm ci
           npm run build
           ./scripts/publish-to-samples.sh
       - name: Build sample plugins (that contain tests) and copy built files to the plugin assets directory
         working-directory: ./bigbluebutton-tests/bigbluebutton-html-plugin-sdk
         run: |
           echo "Building all samples inside the 'samples' directory that contain tests"
+          LOG_DIR="$(mktemp -d)"
           for sample in $SAMPLES_WITH_TESTS; do
-            if [ -d "./samples/$sample" ]; then
-              echo "Building sample: $sample"
-              cd "./samples/$sample"
-              npm run build-bundle
-              sudo mkdir -p /var/www/bigbluebutton-default/assets/plugins/$sample
-              sudo cp -r dist /var/www/bigbluebutton-default/assets/plugins/$sample/
-              cd - > /dev/null
-            else
+            if [ ! -d "./samples/$sample" ]; then
               echo "Sample not found: $sample"
+              continue
+            fi
+            while [ "$(jobs -rp | wc -l)" -ge 4 ]; do
+              wait -n || true
+            done
+            {
+              status=0
+              (
+                cd "./samples/$sample" \
+                  && npm run build-bundle
+              ) > "$LOG_DIR/$sample.log" 2>&1 || status=$?
+              echo "$status" > "$LOG_DIR/$sample.status"
+            } &
+          done
+          wait || true
+
+          overall_exit=0
+          for sample in $SAMPLES_WITH_TESTS; do
+            [ -d "./samples/$sample" ] || continue
+            status="$(cat "$LOG_DIR/$sample.status" 2>/dev/null || echo 1)"
+            echo "::group::Build sample: $sample (exit $status)"
+            cat "$LOG_DIR/$sample.log" 2>/dev/null || true
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::Failed to build sample: $sample (exit $status)"
+              overall_exit=1
+            else
+              sudo mkdir -p "/var/www/bigbluebutton-default/assets/plugins/$sample"
+              sudo cp -r "./samples/$sample/dist" "/var/www/bigbluebutton-default/assets/plugins/$sample/"
             fi
           done
+          rm -rf "$LOG_DIR"
+          exit "$overall_exit"
       - name: Install test dependencies
         working-directory: ./bigbluebutton-tests/bigbluebutton-html-plugin-sdk
         timeout-minutes: 25
         run: |
-          npm ci
           npx playwright install-deps chromium
           npx playwright install chromium
       - name: Prepare flaky test exclusions
@@ -971,7 +1033,7 @@ jobs:
             cd "bigbluebutton-tests/official-plugins/$NAME"
 
             echo "Building $NAME"
-            npm ci
+            npm ci --prefer-offline --no-audit --no-fund
             npm run build-bundle
             sudo mkdir -p "/var/www/bigbluebutton-default/${SERVE_PATH}"
             sudo cp -r dist "/var/www/bigbluebutton-default/${SERVE_PATH}/"
