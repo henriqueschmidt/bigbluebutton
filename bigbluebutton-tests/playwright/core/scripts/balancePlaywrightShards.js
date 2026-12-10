@@ -7,9 +7,11 @@
 //     using LPT scheduling, heaviest specs first). Unlisted `@ci` specs get the median cached duration;
 //     non-`@ci` specs get weight 0 (assigned by fewest files so none drop).
 //   select <index>/<total> [planJsonFile]
-//     Reads the frozen plan from `planJsonFile` or `PLAYWRIGHT_SHARD_PLAN`, verifies exact spec-set
-//     parity with the local checkout, and prints either `--shard=<index>/<total>` or `^<absPath>$`
-//     regex filters for the requested shard. Fails loudly on missing/invalid/mismatched plans.
+//     Reads the frozen plan from `planJsonFile` or `PLAYWRIGHT_SHARD_PLAN` and prints either
+//     `--shard=<index>/<total>` or `^<absPath>$` regex filters for the requested shard. If the
+//     checked-out spec set drifted after planning (e.g. `refs/pull/N/merge` updated mid-run),
+//     deleted specs are skipped and newly added specs are deterministically routed to one shard
+//     without reshuffling the frozen plan or failing the job.
 //   merge <timingsJson> <logsDir>
 //     Sums `shard-timings.json` files across shards (recombining specs split by native `--shard`),
 //     blends with previous timings via EMA (70% previous / 30% current), and prunes deleted specs.
@@ -93,6 +95,14 @@ function planShards(rawTotalShards, timingsPath) {
   console.log(JSON.stringify({ mode: 'balanced', totalShards, shards: shards.map((s) => s.specs) }));
 }
 
+function hashSpecPath(specPath) {
+  let hash = 0;
+  for (let i = 0; i < specPath.length; i++) {
+    hash = (hash * 31 + specPath.charCodeAt(i)) % 2147483647;
+  }
+  return hash;
+}
+
 function selectShardArgs(rawShard, planPath) {
   const [, shardIndex, totalShards] = (/^(\d+)\/(\d+)$/.exec(rawShard || '') || []).map(Number);
   if (!shardIndex || !totalShards || shardIndex > totalShards) throw new Error(`Invalid shard: "${rawShard || ''}"`);
@@ -146,16 +156,22 @@ function selectShardArgs(rawShard, planPath) {
 
   const localSpecs = discoverSpecPaths();
   const localSpecSet = new Set(localSpecs);
-  const missingFromPlan = localSpecs.filter((s) => !plannedSpecs.has(s));
-  const extraInPlan = [...plannedSpecs].filter((s) => !localSpecSet.has(s));
-  if (missingFromPlan.length > 0 || extraInPlan.length > 0) {
-    throw new Error(
-      `Shard plan does not match checked-out specs (missing: [${missingFromPlan.join(', ')}], extra: [${extraInPlan.join(', ')}])`,
+  const shardSpecs = plan.shards[shardIndex - 1].filter((specPath) => localSpecSet.has(specPath));
+  const droppedCount = plan.shards[shardIndex - 1].length - shardSpecs.length;
+  const addedForShard = localSpecs.filter(
+    (specPath) => !plannedSpecs.has(specPath) && hashSpecPath(specPath) % totalShards === shardIndex - 1,
+  );
+  if (droppedCount > 0 || addedForShard.length > 0) {
+    process.stderr.write(
+      `[shard-balancer] shard ${rawShard} reconciled checkout drift (skipped ${droppedCount} deleted, added ${addedForShard.length} new)\n`,
     );
   }
 
+  const finalSpecs = [...shardSpecs, ...addedForShard];
+  if (finalSpecs.length === 0) return;
+
   const toExactRegex = (specPath) => `^${path.join(PLAYWRIGHT_ROOT, specPath).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
-  console.log(plan.shards[shardIndex - 1].map(toExactRegex).join('\n'));
+  console.log(finalSpecs.map(toExactRegex).join('\n'));
 }
 
 function mergeShardTimings(timingsPath, shardLogsDir) {

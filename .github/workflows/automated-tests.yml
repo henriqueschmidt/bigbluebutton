@@ -673,6 +673,10 @@ jobs:
           PLAYWRIGHT_SHARD_TIMINGS_FILE: logs/shard-timings.json
         run: |
           shard_args_output=$(node core/scripts/balancePlaywrightShards.js select "${{ env.shard }}")
+          if [ -z "$shard_args_output" ]; then
+            echo "No specs assigned to shard ${{ env.shard }}; skipping Playwright run."
+            exit 0
+          fi
           mapfile -t shard_args <<< "$shard_args_output"
           npm run test-chromium-ci -- "${shard_args[@]}"
       - name: Run Firefox tests
@@ -688,10 +692,14 @@ jobs:
           PLAYWRIGHT_SHARD_PLAN: ${{ needs.plan-playwright-shards.outputs.plan }}
         # patch playwright's firefox so that it uses the system's root certificate authority
         run: |
+          shard_args_output=$(node core/scripts/balancePlaywrightShards.js select "${{ env.shard }}")
+          if [ -z "$shard_args_output" ]; then
+            echo "No specs assigned to shard ${{ env.shard }}; skipping Firefox run."
+            exit 0
+          fi
           npx playwright install-deps firefox
           npx playwright install firefox
           find $HOME/.cache/ms-playwright -name libnssckbi.so -exec rm {} \; -exec ln -s /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-trust.so {} \;
-          shard_args_output=$(node core/scripts/balancePlaywrightShards.js select "${{ env.shard }}")
           mapfile -t shard_args <<< "$shard_args_output"
           npm run test-firefox-ci -- "${shard_args[@]}"
       - if: failure()
