@@ -79,9 +79,13 @@ function planShards(rawTotalShards, timingsPath) {
 
   const shards = Array.from({ length: totalShards }, () => ({ totalSeconds: 0, specs: [] }));
   for (const { specPath, seconds } of weightedSpecs) {
-    const lightest = shards.reduce((best, cur) =>
-      (cur.totalSeconds - best.totalSeconds || cur.specs.length - best.specs.length) < 0 ? cur : best,
-    );
+    const lightest = shards.reduce((best, cur) => {
+      const diff =
+        seconds > 0
+          ? cur.totalSeconds - best.totalSeconds || cur.specs.length - best.specs.length
+          : cur.specs.length - best.specs.length || cur.totalSeconds - best.totalSeconds;
+      return diff < 0 ? cur : best;
+    });
     lightest.totalSeconds += seconds;
     lightest.specs.push(specPath);
   }
