@@ -54,10 +54,11 @@ function planShards(rawTotalShards, timingsPath) {
   if (!totalShards) throw new Error(`Invalid totalShards: "${rawTotalShards || ''}"`);
 
   const cached = timingsPath ? readTimings(timingsPath) : {};
-  const knownDurations = Object.values(cached)
+  const specPaths = discoverSpecPaths();
+  const knownDurations = specPaths
+    .map((specPath) => cached[specPath])
     .filter((n) => Number.isFinite(n) && n > 0)
     .sort((a, b) => a - b);
-  const specPaths = discoverSpecPaths();
 
   if (knownDurations.length === 0 || specPaths.length < totalShards) {
     const reason = knownDurations.length === 0 ? 'no-cached-timings' : 'fewer-specs-than-shards';
@@ -174,7 +175,10 @@ function selectShardArgs(rawShard, planPath) {
   }
 
   const finalSpecs = [...shardSpecs, ...addedForShard];
-  if (finalSpecs.length === 0) return;
+  if (finalSpecs.length === 0) {
+    process.stderr.write(`[shard-balancer] shard ${rawShard} has no remaining specs after drift; skipping\n`);
+    return;
+  }
 
   const toExactRegex = (specPath) => `^${path.join(PLAYWRIGHT_ROOT, specPath).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
   console.log(['--pass-with-no-tests', ...finalSpecs.map(toExactRegex)].join('\n'));
@@ -209,11 +213,16 @@ function mergeShardTimings(timingsPath, shardLogsDir) {
 }
 
 const [subcommand, ...args] = process.argv.slice(2);
-if (subcommand === 'plan') planShards(args[0], args[1]);
-else if (subcommand === 'select') selectShardArgs(args[0], args[1]);
-else if (subcommand === 'merge') mergeShardTimings(args[0], args[1]);
-else {
-  throw new Error(
-    'Usage: balancePlaywrightShards.js <plan <N> <timingsJson> | select <i/N> [planJson] | merge <timingsJson> <logsDir>>',
-  );
+try {
+  if (subcommand === 'plan') planShards(args[0], args[1]);
+  else if (subcommand === 'select') selectShardArgs(args[0], args[1]);
+  else if (subcommand === 'merge') mergeShardTimings(args[0], args[1]);
+  else {
+    throw new Error(
+      'Usage: balancePlaywrightShards.js <plan <N> <timingsJson> | select <i/N> [planJson] | merge <timingsJson> <logsDir>>',
+    );
+  }
+} catch (err) {
+  process.stderr.write(`[shard-balancer] ${err.message}\n`);
+  process.exit(1);
 }
