@@ -561,14 +561,19 @@ jobs:
   # Computes the 8-shard Playwright plan once per workflow run from a single cache
   # restore so concurrent timing-cache updates from other runs cannot split shards
   # across two different plans (which could skip or duplicate spec files).
+  # Every step before the final publish is best-effort: on any failure, the job
+  # warns and publishes the native `--shard` fallback so all 8 shards still run.
   plan-playwright-shards:
     if: github.event_name != 'workflow_dispatch' || inputs.jobs == 'all'
     runs-on: ${{ vars.CI_LIGHT_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
     steps:
       - name: Checkout PR's source merged into its target branch
+        id: checkout-pr
         if: github.event_name == 'pull_request'
+        continue-on-error: true
         uses: actions/checkout@v5
         with:
           ref: refs/pull/${{ github.event.number }}/merge
@@ -576,7 +581,9 @@ jobs:
             bigbluebutton-tests/playwright
             bigbluebutton-config
       - name: Checkout commit/branch
+        id: checkout-ref
         if: github.event_name != 'pull_request'
+        continue-on-error: true
         uses: actions/checkout@v5
         with:
           ref: ${{ github.ref }}
@@ -584,15 +591,24 @@ jobs:
             bigbluebutton-tests/playwright
             bigbluebutton-config
       - name: Resolve BigBlueButton release series
+        id: release
+        if: steps.checkout-pr.outcome == 'success' || steps.checkout-ref.outcome == 'success'
+        continue-on-error: true
         run: |
           series=$(sed -nE 's/^BIGBLUEBUTTON_RELEASE=([0-9]+\.[0-9]+).*/\1/p' bigbluebutton-config/bigbluebutton-release)
           test -n "$series"
           echo "BBB_RELEASE_SERIES=$series" >> "$GITHUB_ENV"
       - name: Set up Node.js
+        id: setup-node
+        if: steps.release.outcome == 'success'
+        continue-on-error: true
         uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: PLAYWRIGHT CACHE - Restore shard timings from cache
+        id: restore-cache
+        if: steps.setup-node.outcome == 'success'
+        continue-on-error: true
         uses: actions/cache/restore@v5
         with:
           path: bigbluebutton-tests/playwright/.shard-timings.json
@@ -600,16 +616,55 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-playwright-shard-timings-v1-${{ env.BBB_RELEASE_SERIES }}-
       - name: Compute Playwright shard plan
-        id: plan
+        id: compute
+        if: steps.restore-cache.outcome == 'success'
+        continue-on-error: true
         run: |
           plan=$(node bigbluebutton-tests/playwright/core/scripts/balancePlaywrightShards.js plan 8 bigbluebutton-tests/playwright/.shard-timings.json)
+          test -n "$plan"
           printf 'plan=%s\n' "$plan" >> "$GITHUB_OUTPUT"
+      - name: Publish Playwright shard plan
+        id: plan
+        if: ${{ !cancelled() }}
+        env:
+          CHECKOUT_PR_OUTCOME: ${{ steps.checkout-pr.outcome }}
+          CHECKOUT_REF_OUTCOME: ${{ steps.checkout-ref.outcome }}
+          RELEASE_OUTCOME: ${{ steps.release.outcome }}
+          NODE_OUTCOME: ${{ steps.setup-node.outcome }}
+          CACHE_OUTCOME: ${{ steps.restore-cache.outcome }}
+          COMPUTE_OUTCOME: ${{ steps.compute.outcome }}
+          COMPUTED_PLAN: ${{ steps.compute.outputs.plan }}
+        run: |
+          if [ "$COMPUTE_OUTCOME" = "success" ] && [ -n "$COMPUTED_PLAN" ] && [[ "$COMPUTED_PLAN" != *$'\n'* ]] && [[ "$COMPUTED_PLAN" != *$'\r'* ]]; then
+            printf 'plan=%s\n' "$COMPUTED_PLAN" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$CHECKOUT_PR_OUTCOME" != "success" ] && [ "$CHECKOUT_REF_OUTCOME" != "success" ]; then
+            reason="checkout failed"
+          elif [ "$RELEASE_OUTCOME" != "success" ]; then
+            reason="could not resolve BigBlueButton release series"
+          elif [ "$NODE_OUTCOME" != "success" ]; then
+            reason="Node.js setup failed"
+          elif [ "$CACHE_OUTCOME" != "success" ]; then
+            reason="shard timings cache restore failed"
+          elif [ "$COMPUTE_OUTCOME" != "success" ]; then
+            reason="shard plan computation failed"
+          else
+            reason="shard plan computation produced invalid output"
+          fi
+          echo "::warning title=Playwright shard plan::Falling back to native --shard=i/8 (${reason})."
+          echo 'plan={"mode":"native","totalShards":8}' >> "$GITHUB_OUTPUT"
   install-and-run-bbb-tests:
     needs:
       - unify-artifacts
       - bbb-libreoffice-image
       - plan-playwright-shards
-    if: github.event_name != 'workflow_dispatch' || inputs.jobs == 'all'
+    if: >-
+      !cancelled() &&
+      needs.unify-artifacts.result == 'success' &&
+      needs.bbb-libreoffice-image.result == 'success' &&
+      needs.plan-playwright-shards.result != 'cancelled' &&
+      (github.event_name != 'workflow_dispatch' || inputs.jobs == 'all')
     runs-on: ${{ vars.CI_HEAVY_RUNNER || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
@@ -672,12 +727,21 @@ jobs:
           PLAYWRIGHT_SHARD_PLAN: ${{ needs.plan-playwright-shards.outputs.plan }}
           PLAYWRIGHT_SHARD_TIMINGS_FILE: logs/shard-timings.json
         run: |
-          shard_args_output=$(node core/scripts/balancePlaywrightShards.js select "${{ env.shard }}")
-          if [ -z "$shard_args_output" ]; then
-            echo "No specs assigned to shard ${{ env.shard }}; skipping Playwright run."
-            exit 0
+          err_file=$(mktemp)
+          trap 'rm -f "$err_file"' EXIT
+          if shard_args_output=$(node core/scripts/balancePlaywrightShards.js select "${{ env.shard }}" 2>"$err_file"); then
+            cat "$err_file" >&2
+            if [ -z "$shard_args_output" ]; then
+              echo "No specs assigned to shard ${{ env.shard }}; skipping Playwright run."
+              exit 0
+            fi
+            mapfile -t shard_args <<< "$shard_args_output"
+          else
+            reason=$( (grep -m1 -E '^[A-Za-z]*Error:' "$err_file" || head -n 1 "$err_file") | tr -d '\r' || true)
+            cat "$err_file" >&2
+            echo "::warning title=Playwright shard plan::Falling back to native --shard=${{ env.shard }} (${reason:-shard selection failed})."
+            shard_args=("--shard=${{ env.shard }}")
           fi
-          mapfile -t shard_args <<< "$shard_args_output"
           npm run test-chromium-ci -- "${shard_args[@]}"
       - name: Run Firefox tests
         working-directory: ./bigbluebutton-tests/playwright
@@ -692,15 +756,24 @@ jobs:
           PLAYWRIGHT_SHARD_PLAN: ${{ needs.plan-playwright-shards.outputs.plan }}
         # patch playwright's firefox so that it uses the system's root certificate authority
         run: |
-          shard_args_output=$(node core/scripts/balancePlaywrightShards.js select "${{ env.shard }}")
-          if [ -z "$shard_args_output" ]; then
-            echo "No specs assigned to shard ${{ env.shard }}; skipping Firefox run."
-            exit 0
+          err_file=$(mktemp)
+          trap 'rm -f "$err_file"' EXIT
+          if shard_args_output=$(node core/scripts/balancePlaywrightShards.js select "${{ env.shard }}" 2>"$err_file"); then
+            cat "$err_file" >&2
+            if [ -z "$shard_args_output" ]; then
+              echo "No specs assigned to shard ${{ env.shard }}; skipping Firefox run."
+              exit 0
+            fi
+            mapfile -t shard_args <<< "$shard_args_output"
+          else
+            reason=$( (grep -m1 -E '^[A-Za-z]*Error:' "$err_file" || head -n 1 "$err_file") | tr -d '\r' || true)
+            cat "$err_file" >&2
+            echo "::warning title=Playwright shard plan::Falling back to native --shard=${{ env.shard }} (${reason:-shard selection failed})."
+            shard_args=("--shard=${{ env.shard }}")
           fi
           npx playwright install-deps firefox
           npx playwright install firefox
           find $HOME/.cache/ms-playwright -name libnssckbi.so -exec rm {} \; -exec ln -s /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-trust.so {} \;
-          mapfile -t shard_args <<< "$shard_args_output"
           npm run test-firefox-ci -- "${shard_args[@]}"
       - if: failure()
         name: Upload blob report to GitHub Actions Artifacts
