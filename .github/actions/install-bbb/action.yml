@@ -23,6 +23,27 @@ runs:
         git config --global advice.detachedHead false
     - run: ./build/get_external_dependencies.sh
       shell: bash
+    - name: Reserve the conflicting loopback port for fork validation
+      if: github.repository == 'henriqueschmidt/bigbluebutton' && github.ref_name == 'ci/validate-bbb-https-bind'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if sudo ss -H -lnt 'sport = :443' | awk '$4 == "127.0.0.2:443" {found=1} END {exit !found}'; then
+          echo "Using the listener already present on this runner"
+        else
+          sudo systemd-run --unit=bbb-ci-port443-reservation --collect \
+            /usr/bin/python3 -u -c \
+            'import socket, signal; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.2",443)); s.listen(); print("Reserved 127.0.0.2:443",flush=True); signal.pause()'
+        fi
+        for attempt in $(seq 1 20); do
+          if sudo ss -H -lnt 'sport = :443' | awk '$4 == "127.0.0.2:443" {found=1} END {exit !found}'; then
+            sudo ss -lntp 'sport = :443'
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "Port collision was not established" >&2
+        exit 1
     - name: Download all BBB artifacts
       uses: actions/download-artifact@v7
       with:
@@ -209,6 +230,9 @@ runs:
         cd /root/
         wget -nv https://raw.githubusercontent.com/bigbluebutton/bbb-install/v4.0.x-release/bbb-install.sh -O bbb-install.sh
         sed -i "s|> /etc/apt/sources.list.d/bigbluebutton.list||g" bbb-install.sh
+        # Some hosted runners reserve 127.0.0.2:443 for their egress proxy.
+        # Configure the generated listener before the installer loads HAProxy.
+        python3 "${{ github.action_path }}/configure-https-bind.py" bbb-install.sh
         # Retry the meta-package install and stop if it is still missing, instead of hanging
         # on the bigbluebutton.properties wait loop until the step times out (see above).
         # Calls apt-get directly: need_pkg exits on the first failure once bbb-install#869 is in,
@@ -258,6 +282,37 @@ runs:
         chmod +x /etc/bigbluebutton/bbb-conf/apply-config.sh
         bbb-conf --restart
         EOF
+    - name: Wait for the HTTPS API
+      shell: bash
+      run: |
+        set -euo pipefail
+        response=$(mktemp)
+        error=$(mktemp)
+        trap 'rm -f "$response" "$error"' EXIT
+        deadline=$((SECONDS + 120))
+        while :; do
+          if curl --noproxy '*' --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+              https://bbb-ci.test/bigbluebutton/api > "$response" 2> "$error" \
+              && grep -q '<returncode>SUCCESS</returncode>' "$response"; then
+            echo "BBB HTTPS API is ready"
+            exit 0
+          fi
+          if (( SECONDS >= deadline )); then
+            echo "::error::BBB HTTPS API did not become ready within two minutes"
+            cat "$error"
+            sudo ss -lntp 'sport = :443' || true
+            sudo journalctl -u haproxy -u nginx -u bbb-web -n 120 --no-pager || true
+            exit 1
+          fi
+          sleep 2
+        done
+    - name: Confirm the fork validation preserves both HTTPS listeners
+      if: github.repository == 'henriqueschmidt/bigbluebutton' && github.ref_name == 'ci/validate-bbb-https-bind'
+      shell: bash
+      run: |
+        sudo ss -H -lnt 'sport = :443' | awk '$4 == "127.0.0.2:443" {found=1} END {exit !found}'
+        sudo ss -lntp 'sport = :443'
+        sudo grep '^[[:space:]]*bind ' /etc/haproxy/haproxy.cfg
     - name: List systemctl services
       shell: bash
       run: |
