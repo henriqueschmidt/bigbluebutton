@@ -196,16 +196,18 @@ jobs:
 
   verify-edge-cases:
     needs: plan-playwright-shards
-    if: github.event_name == 'push' && github.event.head_commit.message != 'e2e-run-1-cold-rerun'
+    if: github.event_name == 'pull_request' || github.event.head_commit.message != 'e2e-run-1-cold-rerun'
     runs-on: ubuntu-24.04
     env:
       PLAYWRIGHT_SHARD_PLAN: ${{ needs.plan-playwright-shards.outputs.plan }}
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number) || github.ref }}
           sparse-checkout: |
             bigbluebutton-tests/playwright
             bigbluebutton-config
+            bbb-learning-dashboard
       - uses: actions/setup-node@v5
         with:
           node-version: 24
