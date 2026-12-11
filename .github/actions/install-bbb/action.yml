@@ -23,27 +23,6 @@ runs:
         git config --global advice.detachedHead false
     - run: ./build/get_external_dependencies.sh
       shell: bash
-    - name: Reserve the conflicting loopback port for fork validation
-      if: github.repository == 'henriqueschmidt/bigbluebutton' && github.ref_name == 'ci/validate-bbb-https-bind'
-      shell: bash
-      run: |
-        set -euo pipefail
-        if sudo ss -H -lnt 'sport = :443' | awk '$4 == "127.0.0.2:443" {found=1} END {exit !found}'; then
-          echo "Using the listener already present on this runner"
-        else
-          sudo systemd-run --unit=bbb-ci-port443-reservation --collect \
-            /usr/bin/python3 -u -c \
-            'import socket, signal; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.2",443)); s.listen(); print("Reserved 127.0.0.2:443",flush=True); signal.pause()'
-        fi
-        for attempt in $(seq 1 20); do
-          if sudo ss -H -lnt 'sport = :443' | awk '$4 == "127.0.0.2:443" {found=1} END {exit !found}'; then
-            sudo ss -lntp 'sport = :443'
-            exit 0
-          fi
-          sleep 1
-        done
-        echo "Port collision was not established" >&2
-        exit 1
     - name: Download all BBB artifacts
       uses: actions/download-artifact@v7
       with:
@@ -306,13 +285,6 @@ runs:
           fi
           sleep 2
         done
-    - name: Confirm the fork validation preserves both HTTPS listeners
-      if: github.repository == 'henriqueschmidt/bigbluebutton' && github.ref_name == 'ci/validate-bbb-https-bind'
-      shell: bash
-      run: |
-        sudo ss -H -lnt 'sport = :443' | awk '$4 == "127.0.0.2:443" {found=1} END {exit !found}'
-        sudo ss -lntp 'sport = :443'
-        sudo grep '^[[:space:]]*bind ' /etc/haproxy/haproxy.cfg
     - name: List systemctl services
       shell: bash
       run: |
