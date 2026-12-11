@@ -1,0 +1,285 @@
+name: "TMP E2E Shard Balancer Suite"
+on:
+  push:
+    branches:
+      - "ci/tmp-e2e-base"
+  pull_request:
+    branches:
+      - "ci/tmp-e2e-base"
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  plan-playwright-shards:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - name: Checkout Playwright tests and release metadata
+        timeout-minutes: 5
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number) || github.ref }}
+          sparse-checkout: |
+            bigbluebutton-tests/playwright
+            bigbluebutton-config
+      - name: Resolve BigBlueButton release series
+        run: |
+          series=$(sed -nE 's/^BIGBLUEBUTTON_RELEASE=([0-9]+\.[0-9]+).*/\1/p' bigbluebutton-config/bigbluebutton-release)
+          test -n "$series"
+          echo "BBB_RELEASE_SERIES=$series" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v5
+        timeout-minutes: 5
+        with:
+          node-version: 24
+      - name: Restore shard timings from cache
+        timeout-minutes: 5
+        uses: actions/cache/restore@v5
+        with:
+          path: bigbluebutton-tests/playwright/.shard-timings.json
+          key: ${{ runner.os }}-tmp-e2e-shard-timings-v1-${{ env.BBB_RELEASE_SERIES }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-tmp-e2e-shard-timings-v1-${{ env.BBB_RELEASE_SERIES }}-
+      - name: Compute Playwright shard plan
+        id: plan
+        timeout-minutes: 5
+        run: |
+          if [ -f bigbluebutton-tests/playwright/.shard-timings.json ]; then
+            echo "=== Restored .shard-timings.json ==="
+            cat bigbluebutton-tests/playwright/.shard-timings.json
+          else
+            echo "=== No cached .shard-timings.json (cold start) ==="
+          fi
+          plan=$(node bigbluebutton-tests/playwright/core/scripts/balancePlaywrightShards.js plan 8 bigbluebutton-tests/playwright/.shard-timings.json)
+          printf 'plan=%s\n' "$plan" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "$plan" | grep -q '"mode":"balanced"'
+            echo "Verified: PR restored base cache and entered mode=balanced!"
+          elif [ "${{ github.event.head_commit.message }}" = "e2e-run-1-cold-rerun" ]; then
+            echo "$plan" | grep -q '"mode":"native"'
+            echo "Verified: Run 1 with 0 cache entered mode=native!"
+          else
+            echo "$plan" | grep -q '"mode":"balanced"'
+            echo "Verified: Run 2 with warm cache entered mode=balanced!"
+          fi
+
+  shards:
+    needs: plan-playwright-shards
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      shard: ${{ matrix.shard }}/8
+      PLAYWRIGHT_SHARD_PLAN: ${{ needs.plan-playwright-shards.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number) || github.ref }}
+          sparse-checkout: |
+            bigbluebutton-tests/playwright
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Select shard args and emit timings
+        working-directory: ./bigbluebutton-tests/playwright
+        run: |
+          if ! shard_args_output=$(node core/scripts/balancePlaywrightShards.js select "${{ env.shard }}"); then
+            echo "::warning title=Playwright shard plan::Falling back to native --shard=${{ env.shard }}."
+            shard_args_output="--shard=${{ env.shard }}"
+          fi
+          if [ -z "$shard_args_output" ]; then exit 0; fi
+          mapfile -t shard_args <<< "$shard_args_output"
+          echo "shard ${{ env.shard }} (attempt=${{ github.run_attempt }}): ${#shard_args[@]} args, first=${shard_args[0]}"
+          mkdir -p logs
+
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.head_commit.message }}" = "e2e-run-1-cold-rerun" ]; then
+            test "${shard_args[0]}" = "--shard=${{ env.shard }}"
+            case "${{ matrix.shard }}" in
+              1) echo '{"user/user.spec.ts": 400}' > logs/shard-timings.json ;;
+              2) echo '{"user/user.spec.ts": 430, "parameters/parameters.spec.ts": 723}' > logs/shard-timings.json ;;
+              3)
+                if [ "${{ github.run_attempt }}" = "1" ]; then
+                  echo '{"chat/chat.spec.ts": 111}' > logs/shard-timings.json
+                  echo "Intentional failure on shard 3 attempt 1 to test Re-run failed jobs + overwrite=true"
+                  exit 1
+                fi
+                echo '{"chat/chat.spec.ts": 222}' > logs/shard-timings.json
+                ;;
+              4) echo '{"api/api.spec.ts": 225}' > logs/shard-timings.json ;;
+              5) echo '{"breakout/breakout.spec.ts": 502}' > logs/shard-timings.json ;;
+              6) echo '{"presentation/presentation.spec.ts": 494}' > logs/shard-timings.json ;;
+              7) echo '{"whiteboard/whiteboard.spec.ts": 351}' > logs/shard-timings.json ;;
+              8) echo '{"audio/audio.spec.ts": 275}' > logs/shard-timings.json ;;
+            esac
+          else
+            # Balanced run (Run 2 push OR Run 3 PR)
+            test "${shard_args[0]}" = "--pass-with-no-tests"
+            test "${#shard_args[@]}" -ge 11 -a "${#shard_args[@]}" -le 12
+            case "${{ matrix.shard }}" in
+              1) echo '{"user/user.spec.ts": 1000}' > logs/shard-timings.json ;;
+              2) echo '{"parameters/parameters.spec.ts": 723}' > logs/shard-timings.json ;;
+              3) echo '{"chat/chat.spec.ts": 322}' > logs/shard-timings.json ;;
+              4) echo '{"api/api.spec.ts": 325}' > logs/shard-timings.json ;;
+              5) echo '{"breakout/breakout.spec.ts": 502}' > logs/shard-timings.json ;;
+              6) echo '{"presentation/presentation.spec.ts": 494}' > logs/shard-timings.json ;;
+              7) echo '{"whiteboard/whiteboard.spec.ts": 351}' > logs/shard-timings.json ;;
+              8) echo '{"audio/audio.spec.ts": 275}' > logs/shard-timings.json ;;
+            esac
+          fi
+      - if: always()
+        name: Upload logs folder
+        uses: actions/upload-artifact@v6
+        with:
+          name: tmp-e2e-browser-logs-${{ matrix.shard }}
+          path: bigbluebutton-tests/playwright/logs
+          overwrite: true
+
+  update-playwright-shard-timings:
+    needs: shards
+    if: needs.shards.result == 'success' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - name: Checkout shard balancer script
+        timeout-minutes: 5
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref }}
+          sparse-checkout: |
+            bigbluebutton-tests/playwright/core/scripts/balancePlaywrightShards.js
+            bigbluebutton-config/bigbluebutton-release
+          sparse-checkout-cone-mode: false
+      - name: Resolve BigBlueButton release series
+        run: |
+          series=$(sed -nE 's/^BIGBLUEBUTTON_RELEASE=([0-9]+\.[0-9]+).*/\1/p' bigbluebutton-config/bigbluebutton-release)
+          test -n "$series"
+          echo "BBB_RELEASE_SERIES=$series" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v5
+        timeout-minutes: 5
+        with:
+          node-version: 24
+      - name: Download shard log artifacts
+        timeout-minutes: 5
+        uses: actions/download-artifact@v7
+        with:
+          pattern: tmp-e2e-browser-logs-[0-9]*
+          path: downloaded-shard-logs
+      - name: Restore and save rolling shard timings
+        timeout-minutes: 5
+        uses: actions/cache@v5
+        with:
+          path: bigbluebutton-tests/playwright/.shard-timings.json
+          key: ${{ runner.os }}-tmp-e2e-shard-timings-v1-${{ env.BBB_RELEASE_SERIES }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-tmp-e2e-shard-timings-v1-${{ env.BBB_RELEASE_SERIES }}-
+      - name: Merge shard timings and verify exact values
+        run: |
+          node bigbluebutton-tests/playwright/core/scripts/balancePlaywrightShards.js merge bigbluebutton-tests/playwright/.shard-timings.json downloaded-shard-logs
+          echo "=== Merged .shard-timings.json ==="
+          cat bigbluebutton-tests/playwright/.shard-timings.json
+          if [ "${{ github.event.head_commit.message }}" = "e2e-run-1-cold-rerun" ]; then
+            # Split spec user.spec.ts must sum 400 + 430 = 830
+            grep -q '"user/user.spec.ts": 830' bigbluebutton-tests/playwright/.shard-timings.json
+            # Overwrite=true on rerun must give attempt 2 value 222 (NOT stale attempt 1 value 111!)
+            grep -q '"chat/chat.spec.ts": 222' bigbluebutton-tests/playwright/.shard-timings.json
+            echo "VERIFIED Run 1: split-spec sum (830) AND rerun overwrite=true (222, not 111)!"
+          else
+            # 70/30 EMA: user 830->1000=881, chat 222->322=252, api 225->325=255
+            grep -q '"user/user.spec.ts": 881' bigbluebutton-tests/playwright/.shard-timings.json
+            grep -q '"chat/chat.spec.ts": 252' bigbluebutton-tests/playwright/.shard-timings.json
+            grep -q '"api/api.spec.ts": 255' bigbluebutton-tests/playwright/.shard-timings.json
+            echo "VERIFIED Run 2: exact 70/30 EMA (user=881, chat=252, api=255)!"
+          fi
+
+  verify-edge-cases:
+    needs: plan-playwright-shards
+    if: github.event_name == 'push' && github.event.head_commit.message != 'e2e-run-1-cold-rerun'
+    runs-on: ubuntu-24.04
+    env:
+      PLAYWRIGHT_SHARD_PLAN: ${{ needs.plan-playwright-shards.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            bigbluebutton-tests/playwright
+            bigbluebutton-config
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: "npm"
+          cache-dependency-path: bigbluebutton-tests/playwright/package-lock.json
+      - working-directory: ./bigbluebutton-tests/playwright
+        run: npm ci
+      - name: Verify 4.1 series cache isolation (must miss 4.0 cache)
+        uses: actions/cache/restore@v5
+        with:
+          path: bigbluebutton-tests/playwright/.shard-timings-41.json
+          key: ${{ runner.os }}-tmp-e2e-shard-timings-v1-4.1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-tmp-e2e-shard-timings-v1-4.1-
+      - name: Verify Playwright 8-shard parity, drift, series isolation, corrupt/stale cache, and fallbacks
+        working-directory: ./bigbluebutton-tests/playwright
+        run: |
+          # 1. Series isolation: 4.1 must miss 4.0 cache and emit mode=native
+          test ! -f .shard-timings-41.json
+          plan_41=$(node core/scripts/balancePlaywrightShards.js plan 8 .shard-timings-41.json)
+          echo "$plan_41" | grep -q '"mode":"native"'
+          echo "PASS: 4.1 series isolation -> cache miss -> mode=native"
+
+          # 2. Corrupt JSON cache & deleted-specs-only cache -> mode=native
+          echo '{corrupt' > /tmp/corrupt.json
+          node core/scripts/balancePlaywrightShards.js plan 8 /tmp/corrupt.json | grep -q '"mode":"native"'
+          echo '{"deleted/ghost.spec.ts": 999}' > /tmp/stale.json
+          node core/scripts/balancePlaywrightShards.js plan 8 /tmp/stale.json | grep -q '"mode":"native"'
+          echo "PASS: corrupt & stale-only caches -> mode=native"
+
+          # 3. Real Playwright --list parity across all 8 balanced shards from needs.plan-playwright-shards.outputs.plan
+          python3 - <<'PY'
+          import json, os, subprocess
+          Q = '@flaky|@need-update|@only-headed|@setting-required|@known-issue'
+          def pw_list(args):
+              r = subprocess.run(['npx','playwright','test','--project=chromium','--grep','@ci','--grep-invert',f'{Q}|@nightly','--reporter=list','--list',*args], capture_output=True, text=True)
+              assert r.returncode == 0, (r.returncode, r.stderr)
+              return [l.strip() for l in r.stdout.splitlines() if l.strip().startswith('[')]
+          base = [t for t in pw_list([]) if not t.startswith('[setup]')]
+          seen = []
+          for i in range(1, 9):
+              sel = subprocess.run(['node','core/scripts/balancePlaywrightShards.js','select',f'{i}/8'], capture_output=True, text=True)
+              assert sel.returncode == 0, sel.stderr
+              args = [l for l in sel.stdout.splitlines() if l]
+              assert args[0] == '--pass-with-no-tests'
+              seen.extend(t for t in pw_list(args) if not t.startswith('[setup]'))
+          assert set(seen) == set(base) and len(seen) == len(base), (len(seen), len(base))
+          print(f'PASS: Real GitHub runner 8-shard Playwright parity ({len(seen)} @ci tests, 0 missing, 0 dups)')
+
+          # 4. Mid-run drift: remove 1 spec, add 1 new spec, check all 8 shards route new spec to EXACTLY 1 shard & skip deleted
+          plan = json.loads(os.environ['PLAYWRIGHT_SHARD_PLAN'])
+          # Simulate deleted spec by putting a fake spec in shard 1 + removing real spec from plan so it looks "added"
+          target_spec = plan['shards'][0][0]
+          drift_shards = [list(s) for s in plan['shards']]
+          drift_shards[0] = [s for s in drift_shards[0] if s != target_spec] + ['deleted/removed.spec.ts']
+          drift_plan = json.dumps({'mode': 'balanced', 'totalShards': 8, 'shards': drift_shards})
+          hits = 0
+          for i in range(1, 9):
+              env = os.environ.copy()
+              env['PLAYWRIGHT_SHARD_PLAN'] = drift_plan
+              sel = subprocess.run(['node','core/scripts/balancePlaywrightShards.js','select',f'{i}/8'], env=env, capture_output=True, text=True)
+              assert sel.returncode == 0, sel.stderr
+              assert 'deleted/removed' not in sel.stdout
+              if target_spec.replace('.', '\\.') in sel.stdout:
+                  hits += 1
+          assert hits == 1, f'Expected new spec routed to exactly 1 shard, got {hits}'
+          print('PASS: Mid-run drift skips deleted spec & routes added spec to exactly 1 shard')
+
+          # 5. Drift emptying an entire shard -> empty output + exit 0
+          all_specs = [s for sh in plan['shards'] for s in sh]
+          empty_plan = json.dumps({'mode': 'balanced', 'totalShards': 2, 'shards': [['deleted/only.spec.ts'], all_specs]})
+          env = os.environ.copy()
+          env['PLAYWRIGHT_SHARD_PLAN'] = empty_plan
+          sel = subprocess.run(['node','core/scripts/balancePlaywrightShards.js','select','1/2'], env=env, capture_output=True, text=True)
+          assert sel.returncode == 0 and sel.stdout.strip() == '' and 'no remaining specs after drift' in sel.stderr
+          print('PASS: Drift-emptied shard returns empty output and exits 0')
+          PY
