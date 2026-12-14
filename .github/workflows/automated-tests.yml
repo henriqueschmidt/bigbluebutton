@@ -544,7 +544,8 @@ jobs:
         run: |
           npm ci
           npx playwright install-deps chromium
-          npx playwright install chromium
+          # The core Chromium project runs headless without a browser channel.
+          npx playwright install --only-shell chromium
       - name: Serve a stub plugin manifest for the plugin content tests
         run: |
           SDK_VERSION=$(grep -oP '^html5PluginSdkVersion=\K.*' bigbluebutton-web/grails-app/conf/bigbluebutton.properties)
