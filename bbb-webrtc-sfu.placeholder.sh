@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Pin the matching original audio recorder integration on top of v2.26.0.
-revision=8d9857ca9d23358b3d0375e95e3c4c22caa096ac
+revision=63c6aaf5c56124a9faaeb2d49f6d95730bfd31af
 mkdir bbb-webrtc-sfu
 cd bbb-webrtc-sfu
 git init -q
