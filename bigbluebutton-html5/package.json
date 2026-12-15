@@ -6,7 +6,7 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "test:original-audio": "node --test test/original-audio.test.mjs",
+    "test:original-audio": "node --test test/original-audio*.test.mjs",
     "postinstall": "grep -q '\"bigbluebutton-html-plugin-sdk\" *: *\"https://codeload' package.json || exit 0 && echo executing postInstall... && cd node_modules/bigbluebutton-html-plugin-sdk && npm ci && npm run build && rm -rf node_modules",
     "start": "NODE_ENV=development DETAILED_LOGS=true vite",
     "build": "NODE_ENV=production TARGET=default vite build --mode production",

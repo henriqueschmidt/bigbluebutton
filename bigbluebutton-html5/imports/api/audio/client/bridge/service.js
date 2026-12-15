@@ -15,6 +15,8 @@ import {
   loadWasmProcessorFiles,
   setWasmProcessorEnabled,
 } from '/imports/ui/components/audio/audio-processor/service';
+import MeetingStaticDataStore from '/imports/ui/core/singletons/meetingStaticData';
+import { isMobile } from '/imports/utils/deviceInfo';
 import MediaStreamUtils from '/imports/utils/media-stream-utils';
 
 const AUDIO_SESSION_NUM_KEY = 'AudioSessionNumber';
@@ -279,6 +281,20 @@ const getWasmProcessingIntensity = () => {
   );
 };
 
+// Chromium can lower the shared device level even when the second track
+// has AGC disabled. Set this before opening the primary mic and keep it
+// across recording pauses, without changing the user's saved filter mode.
+const withRecordingGainPolicy = (audio) => {
+  if (!audio || isMobile || !MeetingStaticDataStore.hasData()) return audio;
+
+  const { audioBridge, recordingPolicies } = MeetingStaticDataStore.getMeetingData();
+  if (audioBridge !== 'livekit' || !recordingPolicies?.record || !recordingPolicies.recordOriginalAudio) {
+    return audio;
+  }
+
+  return { ...audio, autoGainControl: false };
+};
+
 const getAudioConstraints = (constraintFields = {}) => {
   const { deviceId = '' } = constraintFields;
   const Settings = getSettingsSingletonInstance();
@@ -303,7 +319,7 @@ const getAudioConstraints = (constraintFields = {}) => {
   // doGUM which handles OverConstrained fallbacks
   if (deviceId) matchConstraints.deviceId = { exact: deviceId };
 
-  return matchConstraints;
+  return withRecordingGainPolicy(matchConstraints);
 };
 
 // check if wasm processing is enabled
@@ -346,7 +362,7 @@ const retryWithoutDevice = async (audioConstraints, haveWasmProcessor) => {
     }, 'doGUM: retry still overconstrained, dropping configured constraints');
 
     return navigator.mediaDevices.getUserMedia({
-      audio: forcedConstraintsOnly(haveWasmProcessor),
+      audio: withRecordingGainPolicy(forcedConstraintsOnly(haveWasmProcessor)),
     });
   }
 };
@@ -418,22 +434,24 @@ const doGUM = async (
     }
   }
 
+  // Also cover caller-supplied constraints and the WASM overrides above.
+  const audio = withRecordingGainPolicy(constraints.audio);
   let stream;
 
   try {
-    stream = await navigator.mediaDevices.getUserMedia(constraints);
+    stream = await navigator.mediaDevices.getUserMedia({ ...constraints, audio });
   } catch (error) {
     const retryableErrors = ['NotFoundError', 'OverconstrainedError', 'NotReadableError'];
 
     if (!retryableErrors.includes(error.name)) throw error;
 
-    const fallbackAudioConstraints = withoutDeviceIdConstraint(constraints?.audio);
+    const fallbackAudioConstraints = withoutDeviceIdConstraint(audio);
 
     // If the deviceId was 'exact' and we got OverconstrainedError, relax to
     // 'ideal' before falling back further. This handles systems with dynamic
     // device IDs (e.g., PipeWire) where 'exact' may fail but 'ideal' can
     // still select the best available device.
-    const exactDeviceId = constraints?.audio?.deviceId?.exact;
+    const exactDeviceId = audio?.deviceId?.exact;
 
     if (exactDeviceId) {
       logger.warn({
@@ -447,7 +465,7 @@ const doGUM = async (
 
       try {
         const idealConstraints = {
-          audio: { ...constraints.audio, deviceId: { ideal: exactDeviceId } },
+          audio: { ...audio, deviceId: { ideal: exactDeviceId } },
         };
         stream = await navigator.mediaDevices.getUserMedia(idealConstraints);
       } catch (idealError) {

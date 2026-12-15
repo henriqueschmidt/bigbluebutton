@@ -1,0 +1,54 @@
+diff --git a/internal/pubsub/events/events.go b/internal/pubsub/events/events.go
+index f6bcc6e..2b8b0f3 100644
+--- a/internal/pubsub/events/events.go
++++ b/internal/pubsub/events/events.go
+@@ -53,6 +53,7 @@ type MediasoupConfig struct {
+ 
+ type LiveKitConfig struct {
+-	Room     string   `json:"room,omitempty"`
+-	TrackIDs []string `json:"trackIds,omitempty"`
++	SinglePeerConnection bool     `json:"singlePeerConnection,omitempty"`
++	Room                 string   `json:"room,omitempty"`
++	TrackIDs             []string `json:"trackIds,omitempty"`
+ }
+ 
+diff --git a/internal/server/server.go b/internal/server/server.go
+index a404a54..7d2c2e9 100644
+--- a/internal/server/server.go
++++ b/internal/server/server.go
+@@ -116,4 +116,5 @@ func (s *Server) HandlePubSubEvent(ctx context.Context, event *events.Event) {
+ 				e.AdapterOptions.LiveKit.TrackIDs,
+ 			)
++			lk.SinglePeerConnection = e.AdapterOptions.LiveKit.SinglePeerConnection
+ 
+ 		case "mediasoup", "":
+diff --git a/internal/webrtc/livekit/livekit.go b/internal/webrtc/livekit/livekit.go
+index dcb201a..dbe3c5f 100644
+--- a/internal/webrtc/livekit/livekit.go
++++ b/internal/webrtc/livekit/livekit.go
+@@ -115,4 +115,7 @@ type trackFlowState struct {
+ 
+ type LiveKitWebRTC struct {
++	// Set before Init for a recorder session that opts into single-PC signaling.
++	SinglePeerConnection bool
++
+ 	m                  sync.Mutex
+ 	ctx                context.Context
+@@ -1729,4 +1732,10 @@ func (w *LiveKitWebRTC) connectToRoom() error {
+ 		Debugf("Connecting to LiveKit room")
+ 
++	opts := []lksdk.ConnectOption{lksdk.WithAutoSubscribe(false)}
++	if w.SinglePeerConnection {
++		// Avoid a second negotiation for the first explicit subscription.
++		opts = append(opts, lksdk.WithSinglePeerConnection())
++	}
++
+ 	connectStart := time.Now()
+ 	room, err := lksdk.ConnectToRoomWithToken(w.cfg.Host, token,
+@@ -1744,5 +1753,5 @@ func (w *LiveKitWebRTC) connectToRoom() error {
+ 			OnReconnected:            w.onReconnected,
+ 		},
+-		lksdk.WithAutoSubscribe(false),
++		opts...,
+ 	)
+ 	appstats.ObserveLiveKitConnectDuration(time.Since(connectStart))

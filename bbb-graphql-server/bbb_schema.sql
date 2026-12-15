@@ -79,7 +79,8 @@ create unlogged table "meeting_recordingPolicies" (
 	"autoStartRecording"        boolean,
 	"allowStartStopRecording"   boolean,
 	"keepEvents"                boolean,
-	"recordFullDurationMedia"   boolean not null default false
+	"recordFullDurationMedia"   boolean not null default false,
+	"recordOriginalAudio"       boolean not null default false
 );
 create view "v_meeting_recordingPolicies" as select * from "meeting_recordingPolicies";
 

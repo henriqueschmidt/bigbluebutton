@@ -25,6 +25,8 @@ APP_VERSION=$(cat ./VERSION)
 GOMOD=$(go list -m)
 APP_REV=$(git rev-parse --short HEAD)
 echo "$GOMOD" "${APP_VERSION[@]}" "$COMMIT"
+# The SFU can opt individual LiveKit recording sessions into single-PC signaling.
+git apply livekit-single-pc.patch
 go mod tidy
 go build -o ./build/bbb-webrtc-recorder \
   -ldflags="-X '$GOMOD/internal.AppVersion=v${APP_VERSION[0]}-${APP_VERSION[1]} (${APP_REV})'" \

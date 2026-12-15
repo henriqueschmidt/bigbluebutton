@@ -708,6 +708,7 @@ Permission: Restricted to Moderators or the User Viewing Self-Related Data
 - `keepEvents`
 - `record`
 - `recordFullDurationMedia`
+- `recordOriginalAudio`
 
 ## Type: meeting_voiceSettings
 ### Fields:
