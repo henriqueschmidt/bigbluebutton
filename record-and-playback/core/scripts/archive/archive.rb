@@ -222,6 +222,7 @@ webrtc_recorder_video_dir = props['webrtc_recorder_video_src']
 webrtc_recorder_screenshare_dir = props['webrtc_recorder_screenshare_src']
 webrtc_recorder_audio_dir = props['webrtc_recorder_audio_src']
 original_audio_dir = props['webrtc_recorder_original_audio_src']
+original_audio_dir = nil if original_audio_dir.to_s.strip.empty?
 log_dir = props['log_dir']
 bn_notes_endpoint = props['bn_notes_endpoint']
 notes_formats = props['notes_formats']
