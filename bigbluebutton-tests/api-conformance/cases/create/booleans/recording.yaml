@@ -29,6 +29,12 @@ variants:
   - {id: "record-full-duration-media-one", vars: {param: recordFullDurationMedia, value: "1"}}
   - {id: "record-full-duration-media-yes", vars: {param: recordFullDurationMedia, value: "yes"}}
   - {id: "record-full-duration-media-empty", vars: {param: recordFullDurationMedia, value: ""}}
+  - {id: "record-original-audio-true", vars: {param: recordOriginalAudio, value: "true"}, class: contract}
+  - {id: "record-original-audio-false", vars: {param: recordOriginalAudio, value: "false"}, class: contract}
+  - {id: "record-original-audio-upper-case", vars: {param: recordOriginalAudio, value: "TRUE"}}
+  - {id: "record-original-audio-one", vars: {param: recordOriginalAudio, value: "1"}}
+  - {id: "record-original-audio-yes", vars: {param: recordOriginalAudio, value: "yes"}}
+  - {id: "record-original-audio-empty", vars: {param: recordOriginalAudio, value: ""}}
   - {id: "meeting-keep-events-true", vars: {param: meetingKeepEvents, value: "true"}, class: contract}
   - {id: "meeting-keep-events-false", vars: {param: meetingKeepEvents, value: "false"}, class: contract}
   - {id: "meeting-keep-events-upper-case", vars: {param: meetingKeepEvents, value: "TRUE"}}

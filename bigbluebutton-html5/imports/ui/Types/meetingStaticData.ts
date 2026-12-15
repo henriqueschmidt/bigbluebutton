@@ -26,6 +26,8 @@ export interface MeetingStaticData {
     allowStartStopRecording: boolean;
     autoStartRecording: boolean;
     record: boolean;
+    recordFullDurationMedia: boolean;
+    recordOriginalAudio?: boolean;
     keepEvents: boolean;
   } | null;
   usersPolicies: {

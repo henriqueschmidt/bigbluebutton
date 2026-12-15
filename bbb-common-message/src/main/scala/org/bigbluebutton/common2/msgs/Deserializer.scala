@@ -1,6 +1,7 @@
 package org.bigbluebutton.common2.msgs
 
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import org.bigbluebutton.common2.util.JsonUtil
 
 import scala.reflect.ClassTag
@@ -49,9 +50,17 @@ trait Deserializer {
   }
 
   def toBbbCommonEnvJsNodeMsg(json: String): Try[BbbCommonEnvJsNodeMsg] = {
-    for {
-      msg <- JsonUtil.fromJsonToBbbCommonEnvJsNodeMsg(json)
-    } yield msg
+    JsonUtil.fromJsonToBbbCommonEnvJsNodeMsg(json).map { msg =>
+      // Older senders omit the opt-in. Keep Jackson strict for every other field.
+      if (msg.envelope.name == CreateMeetingReqMsg.NAME || msg.envelope.name == MeetingCreatedEvtMsg.NAME) {
+        msg.core.path("body").path("props").path("recordProp") match {
+          case policy: ObjectNode if !policy.has("recordOriginalAudio") =>
+            policy.put("recordOriginalAudio", false)
+          case _ =>
+        }
+      }
+      msg
+    }
   }
 
 }

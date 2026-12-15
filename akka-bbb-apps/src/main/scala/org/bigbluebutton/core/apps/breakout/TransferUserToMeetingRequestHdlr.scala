@@ -1,16 +1,13 @@
 package org.bigbluebutton.core.apps.breakout
 
 import org.bigbluebutton.common2.msgs._
-import org.bigbluebutton.core.api.LiveKitMintTimeoutInternalMsg
 import org.bigbluebutton.core.apps.{ BreakoutModel, PermissionCheck, RightsManagementTrait }
 import org.bigbluebutton.core.apps.mediagroups.PublicMediaGroupIds
 import org.bigbluebutton.core.db.{ MediaGroupUserDAO, UserDAO }
 import org.bigbluebutton.core.domain.MeetingState2x
-import org.bigbluebutton.core.models.{ LiveKitMembership, LiveKitMemberships, RegisteredUsers, VoiceUsers }
+import org.bigbluebutton.core.models.{ LiveKitMembership, LiveKitMemberships, RegisteredUsers, Users2x, VoiceUsers }
 import org.bigbluebutton.core.running.{ HandlerHelpers, MeetingActor, OutMsgRouter }
 import org.bigbluebutton.core2.message.senders.MsgBuilder
-
-import scala.concurrent.duration._
 
 trait TransferUserToMeetingRequestHdlr extends HandlerHelpers with RightsManagementTrait {
   this: MeetingActor =>
@@ -143,17 +140,14 @@ trait TransferUserToMeetingRequestHdlr extends HandlerHelpers with RightsManagem
       toMeetingId,
       breakoutFound.map(_.voiceConf).getOrElse("")
     )
-    val roomRef = LiveKitRoomRef(toMeetingId, "breakout-listen")
     val membership = LiveKitMembership(
       userId = userId,
       roomName = toMeetingId,
       purpose = "breakout-listen",
       grant = grant,
       metadata = metadata,
-      token = None,
-      mintNonce = System.nanoTime()
+      token = None
     )
-    LiveKitMemberships.add(liveMeeting.liveKitMemberships, membership)
 
     // Copy the moderator's user row into the breakout as an audio-only listener.
     // Required for both the transferred user to appear in the breakout room
@@ -171,50 +165,30 @@ trait TransferUserToMeetingRequestHdlr extends HandlerHelpers with RightsManagem
       active = true
     )
 
-    val req = MsgBuilder.buildGenerateLiveKitTokenReqMsg(
-      parentMeetingId,
-      userId,
-      regUserName,
-      roomRef,
-      grant,
-      metadata
-    )
-    outGW.send(req)
-    scheduleLiveKitMintTimeout(userId, toMeetingId, membership.mintNonce)
+    requestLiveKitMembershipToken(membership, regUserName)
+    if (liveMeeting.props.recordProp.recordOriginalAudio && state.breakout.exists(_.record) &&
+        Users2x.findWithIntId(liveMeeting.users2x, userId).exists(user => !user.mobile)) {
+      val originalGrant = HandlerHelpers.buildOriginalAudioGrant(toMeetingId)
+      requestLiveKitMembershipToken(membership.copy(
+        roomName = originalGrant.room,
+        purpose = HandlerHelpers.OriginalAudioPurpose,
+        grant = originalGrant
+      ), regUserName)
+    }
     log.info("livekitTransferIntoMeeting: enqueued LK transfer for user={} toMeetingId={}", userId, toMeetingId)
   }
 
-  private def scheduleLiveKitMintTimeout(userId: String, roomName: String, mintNonce: Long): Unit = {
-    import context.dispatcher
-    context.system.scheduler.scheduleOnce(
-      10.seconds,
-      self,
-      LiveKitMintTimeoutInternalMsg(userId, roomName, mintNonce)
-    )
-  }
-
-  def handleLiveKitMintTimeoutInternalMsg(msg: LiveKitMintTimeoutInternalMsg): Unit = {
-    LiveKitMemberships.findByUserAndRoom(liveMeeting.liveKitMemberships, msg.userId, msg.roomName) match {
-      // The nonce check pins the timeout to the membership that armed it: a
-      // return + re-listen to the same room creates a new membership that a
-      // stale timeout must not clear.
-      case Some(m) if m.purpose == "breakout-listen" && m.token.isEmpty && m.mintNonce == msg.mintNonce =>
-        log.warning(
-          "handleLiveKitMintTimeoutInternalMsg: token mint timed out, clearing LK membership user={} roomName={}",
-          msg.userId, msg.roomName
-        )
-        livekitClearTransferredUser(msg.userId, msg.roomName)
-      case _ => // token arrived or membership already cleared, we are good
-    }
-  }
-
-  private def livekitClearTransferredUser(userId: String, fromMeetingId: String): Unit = {
+  private[core] def livekitClearTransferredUser(userId: String, fromMeetingId: String): Unit = {
     val parentMeetingId = liveMeeting.props.meetingProp.intId
 
     // Only clears breakout-listen memberships
     LiveKitMemberships.findByUserAndRoom(liveMeeting.liveKitMemberships, userId, fromMeetingId) match {
       case Some(m) if m.purpose == "breakout-listen" =>
         LiveKitMemberships.removeByRoom(liveMeeting.liveKitMemberships, userId, fromMeetingId)
+        val originalRoom = HandlerHelpers.originalAudioRoom(fromMeetingId)
+        LiveKitMemberships.removeByRoom(liveMeeting.liveKitMemberships, userId, originalRoom).foreach { _ =>
+          outGW.send(MsgBuilder.buildRemoveLiveKitParticipantSysMsg(parentMeetingId, originalRoom, userId))
+        }
         // Mark the breakout's transferred user row loggedOut (same as FS-return);
         UserDAO.logOutTransferredUser(fromMeetingId, userId)
         MediaGroupUserDAO.deleteAllForUser(fromMeetingId, userId)

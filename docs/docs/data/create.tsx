@@ -695,6 +695,13 @@ const createEndpointTableData = [
     "description": (<>Parameter to decide whether to use the caching system in a S3-based storage system for presentation assets per meeting. If this parameter is true, the other settings related to the caching feature must be configured properly (see section <Link to="/administration/customize/#configure-s3-based-cache-for-presentation-assets">Configure S3-based cache for presentation assets</Link>).</>)
   },
   {
+    "name": "recordOriginalAudio",
+    "required": false,
+    "type": "Boolean",
+    "default": false,
+    "description": (<>For filter evaluation in a recorded LiveKit meeting, archive a second microphone track with browser voice processing disabled. Original tracks follow the normal audio recording policy and are stored under <code>recording/raw/&lt;meetingId&gt;/audio-original/</code>. Only the recorder can receive them. The client connects to the auxiliary room on microphone use. Files that fail decoding are kept separately under <code>audio-original-invalid/</code> in the same raw archive. Playback uses the normal meeting audio. Breakout rooms inherit this setting. Supported desktop browsers request a microphone stream without echo cancellation, noise suppression or automatic gain control. To protect the shared input level, the client also requests automatic gain control off on the normal microphone for the entire session, including recording pauses. The other filters follow the selected mode. Device and operating system processing may still apply. Deploy bbb-web, Akka, the GraphQL schema and metadata, and the HTML5 client together with the matching SFU and WebRTC recorder package. The recorder package reduces the delay when reopening microphone files after a pause. A short gap can still occur.</>)
+  },
+  {
     "name": "recordFullDurationMedia",
     "required": false,
     "type": "Boolean",

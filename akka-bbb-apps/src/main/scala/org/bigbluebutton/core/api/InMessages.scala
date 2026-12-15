@@ -117,7 +117,7 @@ case class CapturePresentationReqInternalMsg(userId: String, parentMeetingId: St
 /**
  * Periodic LiveKit token refresh request sent by a context scheduler to the MeetingActor.
  */
-case class LiveKitTokenRefreshInternalMsg(userId: String, roomName: String) extends InMessage
+case class LiveKitTokenRefreshInternalMsg(userId: String, roomName: String, mintNonce: Long) extends InMessage
 
 /**
  * Sent to the same meeting to force a new presenter to the Pod
@@ -128,7 +128,15 @@ case class SetPresenterInDefaultPodInternalMsg(presenterId: String) extends InMe
 /**
  * Deadline for a LK token mint
  */
-case class LiveKitMintTimeoutInternalMsg(userId: String, roomName: String, mintNonce: Long) extends InMessage
+case class LiveKitMintTimeoutInternalMsg(
+    userId: String, roomName: String, mintNonce: Long, attempt: Int = 1
+) extends InMessage {
+  // Retry at 10, 30 and 70 seconds. Bound both the delay and the number of requests.
+  def timeoutSeconds: Int = 10 * (1 << math.min(attempt - 1, 2))
+
+  def nextAttempt: Option[LiveKitMintTimeoutInternalMsg] =
+    if (attempt < 4) Some(copy(attempt = attempt + 1)) else None
+}
 
 /**
  * Sent by GraphqlActionsActor to inform MeetingActor that user disconnected

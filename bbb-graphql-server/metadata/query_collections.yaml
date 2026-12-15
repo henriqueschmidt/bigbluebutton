@@ -40,6 +40,8 @@
                 allowStartStopRecording
                 autoStartRecording
                 record
+                recordFullDurationMedia
+                recordOriginalAudio
                 keepEvents
               }
               usersPolicies {

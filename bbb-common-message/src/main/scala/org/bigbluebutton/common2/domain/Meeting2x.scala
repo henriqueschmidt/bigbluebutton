@@ -1,5 +1,6 @@
 package org.bigbluebutton.common2.domain
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import java.util
 
 case class DurationProps(duration: Int, createdTime: Long, createdDate: String,
@@ -42,7 +43,15 @@ case class BreakoutProps(
 
 case class PasswordProp(moderatorPass: String, viewerPass: String, learningDashboardAccessToken: String)
 
-case class RecordProp(record: Boolean, autoStartRecording: Boolean, allowStartStopRecording: Boolean, recordFullDurationMedia: Boolean, keepEvents: Boolean)
+case class RecordProp(
+    record: Boolean,
+    autoStartRecording: Boolean,
+    allowStartStopRecording: Boolean,
+    recordFullDurationMedia: Boolean,
+    keepEvents: Boolean,
+    // Keep the pre-opt-in wire format for meetings without a second microphone.
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT) recordOriginalAudio: Boolean = false
+)
 
 case class WelcomeProp(welcomeMsg: String, welcomeMsgForModerators: String)
 

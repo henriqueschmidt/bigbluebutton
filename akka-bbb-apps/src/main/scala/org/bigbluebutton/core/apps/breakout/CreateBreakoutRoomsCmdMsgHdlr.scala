@@ -59,6 +59,7 @@ trait CreateBreakoutRoomsCmdMsgHdlr extends RightsManagementTrait {
   }
 
   def processRequest(msg: CreateBreakoutRoomsCmdMsg, state: MeetingState2x): MeetingState2x = {
+    val record = msg.body.record && liveMeeting.props.breakoutProps.record
     val presId = getPresentationId(state) // The current presentation
     val presSlide = getPresentationSlide(state) // The current slide
     val presPageId = getPresentationPageId(state) // The id of the current slide
@@ -131,7 +132,7 @@ trait CreateBreakoutRoomsCmdMsgHdlr extends RightsManagementTrait {
         liveMeeting.props.password.viewerPass,
         breakout.presId,
         roomSlides,
-        msg.body.record && liveMeeting.props.breakoutProps.record,
+        record,
         liveMeeting.props.recordProp.autoStartRecording,
         liveMeeting.props.recordProp.allowStartStopRecording,
         liveMeeting.props.breakoutProps.privateChatEnabled,
@@ -162,7 +163,7 @@ trait CreateBreakoutRoomsCmdMsgHdlr extends RightsManagementTrait {
       outGW.send(event)
     }
 
-    val breakoutModel = new BreakoutModel(None, msg.body.durationInSeconds, rooms, msg.body.sendInviteToModerators)
+    val breakoutModel = new BreakoutModel(None, msg.body.durationInSeconds, rooms, msg.body.sendInviteToModerators, record)
     BreakoutRoomDAO.insert(breakoutModel, liveMeeting)
     state.update(Some(breakoutModel))
   }

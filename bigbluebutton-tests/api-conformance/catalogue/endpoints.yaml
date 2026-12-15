@@ -497,6 +497,10 @@ params:
     effect: "whether bbb-web looks for a document's slides in its conversion cache; with none configured, the document converts as without it"
     cases: [presentation.conversion.cache-unconfigured]
   - call: create
+    name: "recordOriginalAudio"
+    effect: "requests a separate original microphone track for recorded LiveKit meetings when set to true (case insensitive)"
+    cases: [create.booleans.recording]
+  - call: create
     name: "recordFullDurationMedia"
     effect: "a recording prop: only true, in any case, is true; empty keeps the default"
     cases: [create.booleans.recording]

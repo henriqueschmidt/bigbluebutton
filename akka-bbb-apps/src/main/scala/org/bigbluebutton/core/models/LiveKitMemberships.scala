@@ -12,11 +12,16 @@ case class LiveKitMembership(
     grant:    LiveKitGrant,
     metadata: LiveKitParticipantMetadata,
     token:    Option[String],
-    // Identifies the mint request that created this membership, so a stale
-    // mint-timeout cannot clear a newer membership for the same (user, room).
+    // Rotate on a new membership and on each successful response. A refresh
+    // can be pending while the previous token is still in use.
     mintNonce: Long = 0L
 ) {
   def roomRef: LiveKitRoomRef = LiveKitRoomRef(roomName, purpose)
+
+  def matchesMint(nonce: Long): Boolean = mintNonce == nonce
+
+  def withToken(value: String): LiveKitMembership =
+    copy(token = Some(value), mintNonce = System.nanoTime())
 }
 
 object LiveKitMemberships {
@@ -91,7 +96,7 @@ class LiveKitMemberships(meetingId: String) {
 
   private[models] def setToken(userId: String, roomName: String, token: String): Option[LiveKitMembership] = {
     memberships.get((userId, roomName)).map { m =>
-      val updated = m.copy(token = Some(token))
+      val updated = m.withToken(token)
       memberships = memberships + ((userId, roomName) -> updated)
       UserLivekitRoomDAO.setToken(meetingId, userId, roomName, token)
       updated
