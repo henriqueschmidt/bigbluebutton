@@ -36,7 +36,9 @@ def archive_events(meeting_id, redis_host, redis_port, redis_password, raw_archi
   BigBlueButton.logger.info("Archiving events for #{meeting_id}")
   redis = BigBlueButton::RedisWrapper.new(redis_host, redis_port, redis_password)
   events_archiver = BigBlueButton::RedisEventsArchiver.new(redis)
+  intervals = {}
   events_archiver.store_events(meeting_id, File.join(raw_archive_dir, meeting_id, 'events.xml'), break_timestamp) do |events|
+    intervals = BigBlueButton::OriginalAudio.intervals(events) if break_timestamp.nil?
     # Adjust the audio filenames to match the audio archive format
     events.xpath('/recording/event[@module="VOICE"]/filename').each do |filename|
       if filename.content.end_with?('.wav')
@@ -44,6 +46,7 @@ def archive_events(meeting_id, redis_host, redis_port, redis_password, raw_archi
       end
     end
   end
+  intervals
 end
 
 def archive_notes(meeting_id, notes_endpoint, notes_formats, raw_archive_dir)
@@ -241,7 +244,7 @@ BigBlueButton.logger = Logger.new("#{log_dir}/archive-#{meeting_id}.log", 'daily
 
 target_dir = "#{raw_archive_dir}/#{meeting_id}"
 FileUtils.mkdir_p target_dir
-archive_events(meeting_id, redis_host, redis_port, redis_password, raw_archive_dir, break_timestamp)
+intervals = archive_events(meeting_id, redis_host, redis_port, redis_password, raw_archive_dir, break_timestamp)
 # FreeSWITCH Audio files
 archive_audio(meeting_id, audio_dir, raw_archive_dir)
 # Shared notes
@@ -266,10 +269,12 @@ archive_directory("#{mediasoup_video_dir}/#{meeting_id}", "#{target_dir}/video/#
 remux_and_archive("#{webrtc_recorder_screenshare_dir}/#{meeting_id}", "#{target_dir}/deskshare")
 remux_and_archive("#{webrtc_recorder_video_dir}/#{meeting_id}", "#{target_dir}/video/#{meeting_id}")
 remux_and_archive("#{webrtc_recorder_audio_dir}/#{meeting_id}", "#{target_dir}/audio")
-if original_audio_dir && File.directory?("#{original_audio_dir}/#{meeting_id}")
+if original_audio_dir
+  original_source = File.join(original_audio_dir, meeting_id)
   original_archive = File.join(target_dir, 'audio-original')
-  remux_and_archive("#{original_audio_dir}/#{meeting_id}", original_archive)
-  BigBlueButton::OriginalAudio.validate(original_archive, BigBlueButton.logger)
+  remux_and_archive(original_source, original_archive) if File.directory?(original_source)
+  BigBlueButton::OriginalAudio.validate(original_archive, BigBlueButton.logger,
+                                        source_dir: original_source, tracks: intervals)
 end
 
 # If this was the last (or only) segment in a recording, delete the original media files
