@@ -198,6 +198,11 @@ object PresPresentationDAO {
               num = page._2.num,
               urlsJson = page._2.urls.toJson,
               content = page._2.content,
+              speakerNotes = PresPageSpeakerNotesDbModel(
+                speakerNotes = page._2.speakerNotes,
+                speakerNotesJson = scala.util.Try(page._2.speakerNotesJson.parseJson).toOption,
+                slideTitle = page._2.slideTitle
+              ),
               slideRevealed = page._2.current,
               current = page._2.current,
               xOffset = page._2.xOffset,
@@ -280,6 +285,34 @@ object PresPresentationDAO {
     )
   }
 
+  // The row of a refused request to insert pages, in one statement. It is born notified, so it never shows in
+  // the upload toast: the refusal is a notification; the row only tells the client that requested the token
+  // (by user and temporary id) that the server reported it.
+  def insertRefusedInsertRequest(meetingId: String, userId: String, temporaryId: String, presentationId: String,
+                                 filename: String, errorMsgKey: String) = {
+    DatabaseConnection.enqueue(
+      sqlu"""
+          insert into "pres_presentation"("meetingId","presentationId","uploadUserId","uploadTemporaryId","uploadToken","name",
+          "filenameConverted","isDefault","current","downloadable","removable","uploadCompletionNotified","uploadInProgress","uploadCompleted","totalPages",
+          "uploadErrorMsgKey")
+          values (${meetingId}, ${presentationId}, ${userId}, ${temporaryId}, '', ${filename},
+          '', false, false, false, false, true, false, false, 0,
+          ${errorMsgKey})
+          on conflict do nothing
+          """
+    )
+  }
+
+  // Only an UPDATE: the row of an insert in progress must not be recreated (updateConversionStarted would).
+  def setUploadInProgress(presentationId: String) = {
+    DatabaseConnection.enqueue(
+      TableQuery[PresPresentationDbTableDef]
+        .filter(_.presentationId === presentationId)
+        .map(p => p.uploadInProgress)
+        .update(true)
+    )
+  }
+
   def updateErrors(presentationId: String, errorMsgKey: String, errorDetails: scala.collection.immutable.Map[String, String]) = {
     DatabaseConnection.enqueue(
       TableQuery[PresPresentationDbTableDef]
@@ -304,6 +337,56 @@ object PresPresentationDAO {
         .filter(_.presentationId === presentationId)
         .map(p => p.exportToChatStatus)
         .update(Some(exportToChatStatus))
+    )
+  }
+
+  // A presentation whose upload token was issued but whose file never arrived: not converting,
+  // not completed and without an error. A converting presentation has uploadInProgress set,
+  // and a refused request has no token and carries its error.
+  private def isAwaitingUpload(p: PresPresentationDbTableDef) = {
+    p.uploadToken =!= "" &&
+      !p.uploadInProgress &&
+      !p.uploadCompleted &&
+      p.uploadErrorMsgKey.isEmpty
+  }
+
+  // Presentations of this user that are still waiting for their file.
+  def awaitingUploadQuery(meetingId: String, userId: String) = {
+    TableQuery[PresPresentationDbTableDef]
+      .filter(p => p.meetingId === meetingId &&
+        p.uploadUserId === userId &&
+        isAwaitingUpload(p))
+  }
+
+  def awaitingUploadOfPresentationQuery(meetingId: String, presentationId: String) = {
+    TableQuery[PresPresentationDbTableDef]
+      .filter(p => p.meetingId === meetingId &&
+        p.presentationId === presentationId &&
+        isAwaitingUpload(p))
+  }
+
+  // Records why the upload of a presentation failed, if it is still waiting for its file. One
+  // that is converting, done or already failed keeps its state, and one removed in the meantime
+  // is not brought back: the report of a failed upload can arrive after any of those.
+  def updateErrorsOfAwaitingUpload(meetingId: String, presentationId: String, errorMsgKey: String,
+                                   errorDetails: scala.collection.immutable.Map[String, String]) = {
+    DatabaseConnection.enqueue(
+      awaitingUploadOfPresentationQuery(meetingId, presentationId)
+        .map(p => (p.uploadErrorMsgKey, p.uploadErrorDetailsJson))
+        .update(Some(errorMsgKey), Some(errorDetails.toJson))
+    )
+  }
+
+  // Called when the uploader has left the meeting, so nothing will finish or cancel these uploads
+  // and every presenter would otherwise see them as uploading until the meeting ends. The rows
+  // are kept: should a file still arrive, updateConversionStarted clears the error and the
+  // presentation still has its uploader.
+  def updateErrorsOfAwaitingUploadsOfUser(meetingId: String, userId: String, errorMsgKey: String,
+                                          errorDetails: scala.collection.immutable.Map[String, String]) = {
+    DatabaseConnection.enqueue(
+      awaitingUploadQuery(meetingId, userId)
+        .map(p => (p.uploadErrorMsgKey, p.uploadErrorDetailsJson))
+        .update(Some(errorMsgKey), Some(errorDetails.toJson))
     )
   }
 

@@ -1,7 +1,6 @@
 import React from 'react';
 import PropTypes from 'prop-types';
 import { defineMessages, useIntl } from 'react-intl';
-import { BBButton } from '@bigbluebutton/bbb-ui-components-react';
 import ModalSimple from '/imports/ui/components/common/modal/simple/component';
 import Styled from './styles';
 
@@ -28,7 +27,9 @@ const intlMessages = defineMessages({
   },
 });
 
-const UnsavedChangesModal = ({ isOpen, onCancel, onConfirm }) => {
+const UnsavedChangesModal = ({
+  isOpen, onCancel, onConfirm, message, ignoreMessage,
+}) => {
   const intl = useIntl();
 
   return (
@@ -38,27 +39,27 @@ const UnsavedChangesModal = ({ isOpen, onCancel, onConfirm }) => {
       onRequestClose={onCancel}
       noFooter={false}
       footerContent={(
-        <>
-          <BBButton
+        <Styled.Footer>
+          <Styled.FooterButton
             variant="secondary"
             dataTest="unsavedChangesCancel"
             label={intl.formatMessage(intlMessages.cancelLabel)}
             onClick={onCancel}
           />
-          <BBButton
+          <Styled.FooterButton
             variant="primary"
             dataTest="unsavedChangesIgnore"
             label={intl.formatMessage(intlMessages.ignoreButtonLabel)}
             onClick={onConfirm}
           />
-        </>
+        </Styled.Footer>
       )}
     >
       <Styled.Text>
-        {intl.formatMessage(intlMessages.message)}
+        {intl.formatMessage(message ?? intlMessages.message)}
       </Styled.Text>
       <Styled.IgnoreText>
-        {intl.formatMessage(intlMessages.ignoreMessage)}
+        {intl.formatMessage(ignoreMessage ?? intlMessages.ignoreMessage)}
       </Styled.IgnoreText>
     </ModalSimple>
   );
@@ -68,6 +69,14 @@ UnsavedChangesModal.propTypes = {
   isOpen: PropTypes.bool.isRequired,
   onCancel: PropTypes.func.isRequired,
   onConfirm: PropTypes.func.isRequired,
+  // What the unsaved changes are and what ignoring them does, when not the default.
+  message: PropTypes.shape({ id: PropTypes.string }),
+  ignoreMessage: PropTypes.shape({ id: PropTypes.string }),
+};
+
+UnsavedChangesModal.defaultProps = {
+  message: null,
+  ignoreMessage: null,
 };
 
 export default UnsavedChangesModal;

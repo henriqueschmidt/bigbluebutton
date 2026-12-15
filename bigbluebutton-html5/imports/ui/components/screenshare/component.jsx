@@ -29,7 +29,6 @@ import { ACTIONS, PRESENTATION_AREA } from '/imports/ui/components/layout/enums'
 import { getSettingsSingletonInstance } from '/imports/ui/services/settings';
 import deviceInfo from '/imports/utils/deviceInfo';
 import { uniqueId } from '/imports/utils/string-utils';
-import Session from '/imports/ui/services/storage/in-memory';
 import { colorBackground } from '/imports/ui/stylesheets/styled-components/palette';
 
 const MOBILE_HOVER_TIMEOUT = 5000;
@@ -119,8 +118,6 @@ class ScreenshareComponent extends React.Component {
       isPresenter,
       startPreviewSizeBig,
       outputDeviceId,
-      unpinSharedNotes,
-      isSharedNotesPinned,
       hasAudio,
       streamId,
     } = this.props;
@@ -142,11 +139,6 @@ class ScreenshareComponent extends React.Component {
         open: true,
       },
     });
-
-    Session.setItem('pinnedNotesLastState', isSharedNotesPinned);
-    if (isPresenter) {
-      unpinSharedNotes();
-    }
   }
 
   componentDidUpdate(prevProps, prevState) {
@@ -163,11 +155,16 @@ class ScreenshareComponent extends React.Component {
     if (isPresenter) setStreamEnabled(shouldShowScreenshare);
 
     if (prevProps.shouldShowScreenshare && !shouldShowScreenshare) {
+      this.rememberPlayingVolume();
       setVolume(0);
+      // Render the new level now, not on the next mouse move
+      this.forceUpdate();
     } else if (!prevProps.shouldShowScreenshare && shouldShowScreenshare) {
       this.volume = this.volume || 1;
       // if this.volume is 0, means user didn't change the volume, so we set it to 1
       setVolume(this.volume);
+      // Render the restored level now, not on the next mouse move
+      this.forceUpdate();
     }
 
     if ((prevState.videoTagRef !== videoTagRef) && videoTagRef) {
@@ -267,23 +264,20 @@ class ScreenshareComponent extends React.Component {
     }
   }
 
-  dispatchScreenShareSize() {
-    const {
-      layoutContextDispatch,
-    } = this.props;
+  handleOnVolumeChanged(volume) {
+    this.volume = volume;
+    setVolume(volume);
+  }
 
-    const { width, height } = getMediaElementDimensions();
-    const value = {
-      width,
-      height,
-      browserWidth: window.innerWidth,
-      browserHeight: window.innerHeight,
-    };
-
-    layoutContextDispatch({
-      type: ACTIONS.SET_SCREEN_SHARE_SIZE,
-      value,
-    });
+  handleOnMuted(muted) {
+    if (muted) {
+      this.rememberPlayingVolume();
+      setVolume(0);
+    } else {
+      setVolume(this.volume);
+      // Render the restored level now, not on the next mouse move
+      this.forceUpdate();
+    }
   }
 
   onLoadedMetadata() {
@@ -307,23 +301,67 @@ class ScreenshareComponent extends React.Component {
     this.setState((prevState) => ({ switched: !prevState.switched }));
   }
 
-  handleOnVolumeChanged(volume) {
-    this.volume = volume;
-    setVolume(volume);
-  }
-
-  handleOnMuted(muted) {
-    if (muted) {
-      setVolume(0);
-    } else {
-      setVolume(this.volume);
-    }
-  }
-
   onVideoResize() {
     // Debounced version of the dispatcher to pace things out - we don't want
     // to hog the CPU just for resize recalculations...
     this.debouncedDispatchScreenShareSize();
+  }
+
+  // Muting or hiding sets the volume to 0; unmuting or showing again brings
+  // back the level that was playing right before, which may have been set by
+  // a drag or by the global speaker level.
+  rememberPlayingVolume() {
+    const playing = getVolume();
+
+    if (typeof playing === 'number' && playing > 0) this.volume = playing;
+  }
+
+  dispatchScreenShareSize() {
+    const {
+      layoutContextDispatch,
+    } = this.props;
+
+    const { width, height } = getMediaElementDimensions();
+    const value = {
+      width,
+      height,
+      browserWidth: window.innerWidth,
+      browserHeight: window.innerHeight,
+    };
+
+    layoutContextDispatch({
+      type: ACTIONS.SET_SCREEN_SHARE_SIZE,
+      value,
+    });
+  }
+
+  splitPluginItems() {
+    const { pluginScreenshareHelperItems } = this.props;
+
+    return pluginScreenshareHelperItems.reduce((result, item) => {
+      switch (item.position) {
+        case PluginSdk.ScreenshareHelperItemPosition.TOP_RIGHT:
+          result.topRightPluginItems.push(item);
+          break;
+        case PluginSdk.ScreenshareHelperItemPosition.TOP_LEFT:
+          result.topLeftPluginItems.push(item);
+          break;
+        case PluginSdk.ScreenshareHelperItemPosition.BOTTOM_RIGHT:
+          result.bottomRightPluginItems.push(item);
+          break;
+        case PluginSdk.ScreenshareHelperItemPosition.BOTTOM_LEFT:
+          result.bottomLeftPluginItems.push(item);
+          break;
+        default:
+          break;
+      }
+      return result;
+    }, {
+      topRightPluginItems: [],
+      topLeftPluginItems: [],
+      bottomRightPluginItems: [],
+      bottomLeftPluginItems: [],
+    });
   }
 
   renderFullscreenButton() {
@@ -380,7 +418,7 @@ class ScreenshareComponent extends React.Component {
     );
   }
 
-  renderMobileVolumeControlOverlay () {
+  renderMobileVolumeControlOverlay() {
     return (
       <Styled.MobileControlsOverlay
         key="mobile-overlay-screenshare"
@@ -415,6 +453,7 @@ class ScreenshareComponent extends React.Component {
 
     return [(
       <Styled.HoverToolbar
+        data-test="screenshareHoverToolbar"
         toolbarStyle={toolbarStyle}
         key="hover-toolbar-screenshare"
       >
@@ -456,35 +495,6 @@ class ScreenshareComponent extends React.Component {
         muted
       />
     );
-  }
-
-  splitPluginItems() {
-    const { pluginScreenshareHelperItems } = this.props;
-
-    return pluginScreenshareHelperItems.reduce((result, item) => {
-      switch (item.position) {
-        case PluginSdk.ScreenshareHelperItemPosition.TOP_RIGHT:
-          result.topRightPluginItems.push(item);
-          break;
-        case PluginSdk.ScreenshareHelperItemPosition.TOP_LEFT:
-          result.topLeftPluginItems.push(item);
-          break;
-        case PluginSdk.ScreenshareHelperItemPosition.BOTTOM_RIGHT:
-          result.bottomRightPluginItems.push(item);
-          break;
-        case PluginSdk.ScreenshareHelperItemPosition.BOTTOM_LEFT:
-          result.bottomLeftPluginItems.push(item);
-          break;
-        default:
-          break;
-      }
-      return result;
-    }, {
-      topRightPluginItems: [],
-      topLeftPluginItems: [],
-      bottomRightPluginItems: [],
-      bottomLeftPluginItems: [],
-    });
   }
 
   renderScreensharePresenter() {

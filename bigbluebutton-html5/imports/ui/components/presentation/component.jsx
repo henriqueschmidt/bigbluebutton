@@ -15,7 +15,6 @@ import { ACTIONS } from '../layout/enums';
 import browserInfo from '/imports/utils/browserInfo';
 import { addAlert } from '../screenreader-alert/service';
 import { debounce } from '/imports/utils/debounce';
-import { throttle } from '/imports/utils/throttle';
 import LocatedErrorBoundary from '/imports/ui/components/common/error-boundary/located-error-boundary/component';
 import FallbackView from '/imports/ui/components/common/fallback-errors/fallback-view/component';
 import TooltipContainer from '/imports/ui/components/common/tooltip/container';
@@ -85,12 +84,9 @@ class Presentation extends PureComponent {
       ignorePresentationRestoring: true,
     };
 
-    const PAN_ZOOM_INTERV = window.meetingClientSettings.public.presentation.panZoomInterval || 200;
-
     this.getSvgRef = this.getSvgRef.bind(this);
     this.zoomChanger = debounce(this.zoomChanger.bind(this), 200);
     this.updateLocalPosition = this.updateLocalPosition.bind(this);
-    this.panAndZoomChanger = throttle(this.panAndZoomChanger.bind(this), PAN_ZOOM_INTERV);
     this.fitToWidthHandler = this.fitToWidthHandler.bind(this);
     this.onFullscreenChange = this.onFullscreenChange.bind(this);
     this.getPresentationSizesAvailable = this.getPresentationSizesAvailable.bind(this);
@@ -203,7 +199,7 @@ class Presentation extends PureComponent {
       slidePosition,
       presentationIsOpen,
       currentSlide,
-      setPresentationIsOpen,
+      reopenPresentation,
       restoreOnUpdate,
       layoutContextDispatch,
       userIsPresenter,
@@ -241,10 +237,12 @@ class Presentation extends PureComponent {
       });
     }
 
+    // Another page, not another position: an insert moves the current page without changing it, and
+    // another presentation can show a page at the same position.
     if (
-      currentSlide?.num != null
-      && prevProps?.currentSlide?.num != null
-      && currentSlide?.num !== prevProps.currentSlide?.num
+      currentSlide?.id != null
+      && prevProps?.currentSlide?.id != null
+      && currentSlide.id !== prevProps.currentSlide.id
     ) {
       addAlert(
         intl.formatMessage(intlMessages.slideContentChanged, {
@@ -288,7 +286,7 @@ class Presentation extends PureComponent {
           || positionChanged
           || (presentationChanged && (hadPresentation || !isDefaultPresentation))
         ) {
-          setPresentationIsOpen(layoutContextDispatch, !presentationIsOpen);
+          reopenPresentation(layoutContextDispatch);
         }
       }
 
@@ -551,11 +549,6 @@ class Presentation extends PureComponent {
     };
   }
 
-  panAndZoomChanger(w, h, x, y) {
-    const { zoomSlide } = this.props;
-    zoomSlide(w, h, x, y);
-  }
-
   renderPresentationToolbar(toolbarWidth) {
     const {
       currentSlide,
@@ -652,7 +645,6 @@ class Presentation extends PureComponent {
         setIsToolbarVisible={this.setIsToolbarVisible}
         isToolbarVisible={isToolbarVisible}
         amIPresenter={userIsPresenter}
-        slideNum={currentSlide?.num}
         currentUser={currentUser}
         whiteboardId={currentSlide?.id}
       />
@@ -819,7 +811,6 @@ class Presentation extends PureComponent {
                     getSvgRef={this.getSvgRef}
                     tldrawAPI={tldrawAPI}
                     setTldrawAPI={this.setTldrawAPI}
-                    curPageId={currentSlide?.num.toString() || '0'}
                     svgUri={currentSlide?.svgUri}
                     intl={intl}
                     presentationWidth={svgWidth}
@@ -891,7 +882,7 @@ Presentation.propTypes = {
   }),
   // current multi-user status
   multiUser: PropTypes.bool.isRequired,
-  setPresentationIsOpen: PropTypes.func.isRequired,
+  reopenPresentation: PropTypes.func.isRequired,
   layoutContextDispatch: PropTypes.func.isRequired,
   presentationIsDownloadable: PropTypes.bool,
   currentPresentationId: PropTypes.string,
@@ -916,7 +907,6 @@ Presentation.propTypes = {
     presentationAreaWidth: PropTypes.number.isRequired,
     presentationAreaHeight: PropTypes.number.isRequired,
   }),
-  zoomSlide: PropTypes.func.isRequired,
   setMultiUserWhiteboardEnabled: PropTypes.func.isRequired,
   setMultiUserWhiteboardDisabled: PropTypes.func.isRequired,
   multiUserSize: PropTypes.number.isRequired,

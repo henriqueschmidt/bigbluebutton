@@ -57,6 +57,13 @@ type Mutation {
 }
 
 type Mutation {
+  breakoutRoomUnassignUser(
+    userId: String!
+    breakoutRoomMeetingId: String!
+  ): Boolean
+}
+
+type Mutation {
   breakoutRoomRequestJoinUrl(
     breakoutRoomMeetingId: String!
   ): Boolean
@@ -126,6 +133,7 @@ type Mutation {
     transcriptId: String!
     transcript: String!
     locale: String!
+    captionType: String!
   ): Boolean
 }
 
@@ -328,6 +336,12 @@ type Mutation {
 }
 
 type Mutation {
+  meetingSetRoomMode(
+    roomMode: String!
+  ): Boolean
+}
+
+type Mutation {
   pluginDataChannelDeleteEntry(
     pluginName: String!
     channelName: String!
@@ -480,6 +494,19 @@ type Mutation {
     podId: String!
     filename: String!
     uploadTemporaryId: String!
+    insertIntoPresentationId: String
+    insertAtPosition: Int
+    insertSeenTotalPages: Int
+    insertNavigate: Boolean
+  ): Boolean
+}
+
+type Mutation {
+  presentationInsertBlankPage(
+    presentationId: String!
+    position: Int!
+    seenTotalPages: Int!
+    navigate: Boolean!
   ): Boolean
 }
 
@@ -501,6 +528,14 @@ type Mutation {
   presentationSetPage(
     presentationId: String!
     pageId: String!
+  ): Boolean
+}
+
+type Mutation {
+  presentationSetPageByNum(
+    presentationId: String!
+    pageNum: Int!
+    seenTotalPages: Int!
   ): Boolean
 }
 

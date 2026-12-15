@@ -11,6 +11,8 @@ export interface LockSettings {
   hideViewersAnnotation: boolean,
   meetingId: boolean;
   webcamsOnlyForModerator: boolean;
+  lockOnJoin: boolean;
+  lockOnJoinConfigurable: boolean;
 }
 
 export interface groups {
@@ -70,9 +72,9 @@ export interface VoiceSettings {
 
 export interface BreakoutPolicies {
   breakoutRooms: Array<unknown>;
-  captureNotes: string;
+  captureNotes: boolean;
   captureNotesFilename: string;
-  captureSlides: string;
+  captureSlides: boolean;
   captureSlidesFilename: string;
   freeJoin: boolean;
   parentMeetingId: string;
@@ -139,6 +141,7 @@ export interface Meeting {
   cameraBridge: string;
   screenShareBridge: string;
   audioBridge: string;
+  roomMode: string;
   meetingId: string;
   name: string;
   notifyRecordingIsOn: boolean;

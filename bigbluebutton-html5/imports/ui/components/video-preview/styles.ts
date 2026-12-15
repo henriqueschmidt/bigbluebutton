@@ -28,7 +28,7 @@ import {
 import { smallOnly, mediumOnly, landscape } from '/imports/ui/stylesheets/styled-components/breakpoints';
 import { ScrollboxVertical } from '/imports/ui/stylesheets/styled-components/scrollable';
 import {
-  Tab, Tabs, TabList,
+  Tab, Tabs, TabList, TabPanel,
 } from 'react-tabs';
 
 const Warning = styled.div`
@@ -251,12 +251,17 @@ const FetchingAnimation = styled.span<{ animations: boolean }>`
   }
 `;
 
+// Sized by the video's own aspect ratio, so the box never ends up wider than
+// the image: iOS WebKit stops painting a camera preview whose first frames are
+// pillarboxed (object-fit: contain) once the capture rotates to portrait.
 const VideoPreview = styled.video<{mirroredVideo: boolean}>`
-  height: 100%;
-  width: 100%;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
 
   @media ${smallOnly} {
-    height: 10rem;
+    max-height: 10rem;
   }
 
   ${({ mirroredVideo }) => mirroredVideo && `
@@ -301,11 +306,6 @@ const Header = styled.div`
 const WebcamTabs = styled(Tabs)`
   display: flex;
   flex-flow: column;
-
-  &:hover {
-    cursor: pointer;
-  }
-
 `;
 
 const WebcamTabList = styled(TabList)`
@@ -317,6 +317,7 @@ const WebcamTabList = styled(TabList)`
 
 const WebcamTabSelector = styled(Tab)`
   display: flex;
+  cursor: pointer;
   justify-content: center;
   flex-grow: 1;
   text-align: center;
@@ -326,6 +327,15 @@ const WebcamTabSelector = styled(Tab)`
   &.is-selected {
     border: none;
     color: ${colorBlack};
+  }
+`;
+
+const WebcamTabPanel = styled(TabPanel)`
+  display: none;
+  height: 100%;
+
+  &.is-selected {
+    display: block;
   }
 `;
 
@@ -377,6 +387,7 @@ export default {
   WebcamTabs,
   WebcamTabList,
   WebcamTabSelector,
+  WebcamTabPanel,
   HeaderSeparator,
   BottomSeparator,
   VideoCol,

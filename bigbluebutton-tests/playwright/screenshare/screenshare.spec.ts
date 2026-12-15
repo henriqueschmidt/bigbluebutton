@@ -1,8 +1,15 @@
-import { exposeLiveKitRooms, isLiveKit } from '../core/livekit';
+import { devices } from '@playwright/test';
+
+import { exposeLiveKitRooms, isLegacy, isLiveKit } from '../core/livekit';
 import { refuseMedia } from '../core/mediaPermissions';
 import { trackPeerConnections } from '../core/rtcStatsProbe';
 import { test } from '../core/setup/fixtures';
 import { ScreenShare } from './screenshare';
+
+const iPhone11 = devices['iPhone 11'];
+const MOBILE_SCREENSHARE_SETTINGS = {
+  public: { media: { screenshare: { enableOnMobile: true } } },
+};
 
 test.describe.parallel('Screenshare', { tag: ['@ci', '@media'] }, () => {
   // https://docs.bigbluebutton.org/3.0/testing/release-testing/#sharing-screen-in-full-screen-mode-automated
@@ -66,6 +73,26 @@ test.describe.parallel('Screenshare', { tag: ['@ci', '@media'] }, () => {
     await screenshare.keepSharingAcrossLiveKitDrop();
   });
 
+  for (const bridge of ['livekit', 'bbb-webrtc-sfu'] as const) {
+    test(`Viewer volume survives icon mute and hiding the screen share (${bridge})`, async ({
+      browser,
+      context,
+      browserName,
+      page,
+    }, testInfo) => {
+      test.skip(browserName === 'firefox', 'Screenshare tests not able in Firefox browser without desktop');
+      test.skip(isLegacy && bridge === 'livekit', 'the legacy run puts every media type on bbb-webrtc-sfu');
+      const screenshare = new ScreenShare(browser, context);
+      // The legacy run already creates the meeting with screenShareBridge=bbb-webrtc-sfu
+      await screenshare.initModPage(page, {
+        testInfo,
+        createParameter: isLegacy ? undefined : `screenShareBridge=${bridge}`,
+      });
+      await screenshare.initUserPage(context, { testInfo, shouldCloseAudioModal: false });
+      await screenshare.viewerVolumeSurvivesMuteAndHide(bridge);
+    });
+  }
+
   test('Screenshare stops when the presenter leaves', async ({ browser, context, browserName, page }, testInfo) => {
     test.skip(browserName === 'firefox', 'Screenshare tests not able in Firefox browser without desktop');
     const screenshare = new ScreenShare(browser, context);
@@ -99,5 +126,40 @@ test.describe.parallel('Screenshare', { tag: ['@ci', '@media'] }, () => {
     const screenshare = new ScreenShare(browser, context);
     await screenshare.initModPage(page, { testInfo });
     await screenshare.screenshareStopsExternalVideo();
+  });
+
+  test('Mobile screen sharing stays hidden by default', async ({ browser, context }, testInfo) => {
+    const mobileContext = await browser.newContext({ ...iPhone11 });
+    const mobilePage = await mobileContext.newPage();
+    const screenshare = new ScreenShare(browser, context);
+    await screenshare.initModPage(mobilePage, { testInfo });
+    await screenshare.testMobileDevice();
+  });
+
+  test('Mobile presenter can share when enabled', async ({ browser, context }, testInfo) => {
+    await trackPeerConnections(context);
+    const mobileContext = await browser.newContext({ ...iPhone11 });
+    const mobilePage = await mobileContext.newPage();
+    const screenshare = new ScreenShare(browser, context);
+    await screenshare.initModPage(mobilePage, {
+      testInfo,
+      clientSettingsOverrides: MOBILE_SCREENSHARE_SETTINGS,
+    });
+    await screenshare.mobilePresenterSharesToDesktopViewer();
+  });
+
+  test('Mobile screen sharing stays hidden without browser support', async ({ browser, context }, testInfo) => {
+    const mobileContext = await browser.newContext({ ...iPhone11 });
+    await mobileContext.addInitScript(() => {
+      Object.defineProperty(navigator, 'getDisplayMedia', { value: undefined });
+      Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', { value: undefined });
+    });
+    const mobilePage = await mobileContext.newPage();
+    const screenshare = new ScreenShare(browser, context);
+    await screenshare.initModPage(mobilePage, {
+      testInfo,
+      clientSettingsOverrides: MOBILE_SCREENSHARE_SETTINGS,
+    });
+    await screenshare.testMobileDevice();
   });
 });

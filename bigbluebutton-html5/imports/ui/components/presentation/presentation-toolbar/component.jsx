@@ -23,6 +23,7 @@ import TooltipContainer from '/imports/ui/components/common/tooltip/container';
 import KEYS from '/imports/utils/keys';
 import Spinner from '/imports/ui/components/common/spinner/component';
 import Separator from '/imports/ui/components/common/separator/component';
+import InsertPagesButton from './insert-pages/component';
 
 const FIT_TOLERANCE_PX = 1;
 
@@ -412,6 +413,7 @@ class PresentationToolbar extends PureComponent {
       numberOfJoinedUsers,
       isMobile,
       toolbarWidth,
+      presentationId,
     } = this.props;
 
     const startOfSlides = !(currentSlideNum > 1);
@@ -471,6 +473,7 @@ class PresentationToolbar extends PureComponent {
         </Styled.QuickPollButtonWrapper>
         <Styled.PresentationSlideControls className="bbb-presentation-toolbar__slide-controls">
           <Styled.PrevSlideButton
+            className="bbb-presentation-toolbar__prev"
             role="button"
             aria-label={prevSlideAriaLabel}
             aria-describedby={
@@ -491,6 +494,7 @@ class PresentationToolbar extends PureComponent {
             title={intl.formatMessage(intlMessages.selectLabel)}
           >
             <Styled.SkipSlideSelect
+              className="bbb-presentation-toolbar__slide-select"
               id="skipSlide"
               aria-label={intl.formatMessage(intlMessages.skipSlideLabel)}
               aria-describedby="skipSlideDesc"
@@ -505,6 +509,7 @@ class PresentationToolbar extends PureComponent {
             </Styled.SkipSlideSelect>
           </TooltipContainer>
           <Styled.NextSlideButton
+            className="bbb-presentation-toolbar__next"
             role="button"
             aria-label={nextSlideAriaLabel}
             aria-describedby={
@@ -519,6 +524,13 @@ class PresentationToolbar extends PureComponent {
             label={intl.formatMessage(intlMessages.nextSlideLabel)}
             hideLabel
             data-test="nextSlide"
+          />
+          <InsertPagesButton
+            presentationId={presentationId}
+            currentSlideNum={currentSlideNum}
+            numberOfSlides={numberOfSlides}
+            isConnected={isConnected}
+            meetingIsBreakout={meetingIsBreakout}
           />
         </Styled.PresentationSlideControls>
         <Styled.PresentationZoomControls className="bbb-presentation-toolbar__zoom-controls">
@@ -553,6 +565,7 @@ class PresentationToolbar extends PureComponent {
           )}
 
           <Styled.WBAccessButton
+            className="bbb-presentation-toolbar__multi-user"
             data-test={multiUser ? 'turnMultiUsersWhiteboardOff' : 'turnMultiUsersWhiteboardOn'}
             role="button"
             aria-label={multiUserLabel}
@@ -595,6 +608,7 @@ class PresentationToolbar extends PureComponent {
             </Styled.ZoomToolWrapper>
           ) : null}
           <Styled.FitToWidthButton
+            className="bbb-presentation-toolbar__fit-to-width"
             setRef={(ref) => { this.fitToWidthButton = ref; }}
             role="button"
             data-test="fitToWidthButton"
@@ -662,11 +676,13 @@ PresentationToolbar.propTypes = {
   numberOfJoinedUsers: PropTypes.number.isRequired,
   isMobile: PropTypes.bool.isRequired,
   toolbarWidth: PropTypes.number,
+  presentationId: PropTypes.string,
 };
 
 PresentationToolbar.defaultProps = {
   fullscreenRef: null,
   toolbarWidth: 0,
+  presentationId: '',
 };
 
 export default injectWbResizeEvent(injectIntl(PresentationToolbar));

@@ -71,16 +71,10 @@ class ReceivedJsonMsgHandlerActor(
         routeGenericMsg[EjectUserFromMeetingSysMsg](envelope, jsonNode)
 
       // Guests
-      case GetGuestsWaitingApprovalReqMsg.NAME =>
-        routeGenericMsg[GetGuestsWaitingApprovalReqMsg](envelope, jsonNode)
       case GuestsWaitingApprovedMsg.NAME =>
         routeGenericMsg[GuestsWaitingApprovedMsg](envelope, jsonNode)
-      case UpdatePositionInWaitingQueueReqMsg.NAME =>
-        routeGenericMsg[UpdatePositionInWaitingQueueReqMsg](envelope, jsonNode)
       case SetGuestPolicyCmdMsg.NAME =>
         routeGenericMsg[SetGuestPolicyCmdMsg](envelope, jsonNode)
-      case GetGuestPolicyReqMsg.NAME =>
-        routeGenericMsg[GetGuestPolicyReqMsg](envelope, jsonNode)
       case SetGuestLobbyMessageCmdMsg.NAME =>
         routeGenericMsg[SetGuestLobbyMessageCmdMsg](envelope, jsonNode)
       case SetPrivateGuestLobbyMessageCmdMsg.NAME =>
@@ -211,6 +205,8 @@ class ReceivedJsonMsgHandlerActor(
         routeVoiceMsg[UserDisconnectedFromGlobalAudioMsg](envelope, jsonNode)
       case MuteMeetingCmdMsg.NAME =>
         routeGenericMsg[MuteMeetingCmdMsg](envelope, jsonNode)
+      case SetRoomModeCmdMsg.NAME =>
+        routeGenericMsg[SetRoomModeCmdMsg](envelope, jsonNode)
       case IsMeetingMutedReqMsg.NAME =>
         routeGenericMsg[IsMeetingMutedReqMsg](envelope, jsonNode)
       case AudioFloorChangedVoiceConfEvtMsg.NAME =>
@@ -259,6 +255,8 @@ class ReceivedJsonMsgHandlerActor(
         routeGenericMsg[SendMessageToAllBreakoutRoomsReqMsg](envelope, jsonNode)
       case ChangeUserBreakoutReqMsg.NAME =>
         routeGenericMsg[ChangeUserBreakoutReqMsg](envelope, jsonNode)
+      case UnassignUserFromBreakoutReqMsg.NAME =>
+        routeGenericMsg[UnassignUserFromBreakoutReqMsg](envelope, jsonNode)
       case BreakoutRoomCallModeratorReqMsg.NAME =>
         routeGenericMsg[BreakoutRoomCallModeratorReqMsg](envelope, jsonNode)
 
@@ -306,6 +304,8 @@ class ReceivedJsonMsgHandlerActor(
         routeGenericMsg[SetCurrentPresentationPubMsg](envelope, jsonNode)
       case SetCurrentPagePubMsg.NAME =>
         routeGenericMsg[SetCurrentPagePubMsg](envelope, jsonNode)
+      case SetCurrentPageByNumPubMsg.NAME =>
+        routeGenericMsg[SetCurrentPageByNumPubMsg](envelope, jsonNode)
       case SetPageInfiniteWhiteboardPubMsg.NAME =>
         routeGenericMsg[SetPageInfiniteWhiteboardPubMsg](envelope, jsonNode)
       case SetPresentationFitToWidthCmdMsg.NAME =>
@@ -320,6 +320,16 @@ class ReceivedJsonMsgHandlerActor(
         routeGenericMsg[SetPresentationDownloadablePubMsg](envelope, jsonNode)
       case PresentationUploadTokenReqMsg.NAME =>
         routeGenericMsg[PresentationUploadTokenReqMsg](envelope, jsonNode)
+      case InsertBlankPagePubMsg.NAME =>
+        routeGenericMsg[InsertBlankPagePubMsg](envelope, jsonNode)
+      case PresentationInsertPagesProgressSysMsg.NAME =>
+        routeGenericMsg[PresentationInsertPagesProgressSysMsg](envelope, jsonNode)
+      case PresentationInsertPagesPageSysMsg.NAME =>
+        routeGenericMsg[PresentationInsertPagesPageSysMsg](envelope, jsonNode)
+      case PresentationInsertPagesReadySysMsg.NAME =>
+        routeGenericMsg[PresentationInsertPagesReadySysMsg](envelope, jsonNode)
+      case PresentationInsertPagesFailedSysMsg.NAME =>
+        routeGenericMsg[PresentationInsertPagesFailedSysMsg](envelope, jsonNode)
       case GetAllPresentationPodsReqMsg.NAME =>
         routeGenericMsg[GetAllPresentationPodsReqMsg](envelope, jsonNode)
       case PreuploadedPresentationsSysPubMsg.NAME =>

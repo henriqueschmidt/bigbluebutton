@@ -3,7 +3,7 @@ import PropTypes from 'prop-types';
 import {
   useReactiveVar,
 } from '@apollo/client';
-import getFromUserSettings from '/imports/ui/services/users-settings';
+import getFromUserSettings, { getTextFromUserSettings } from '/imports/ui/services/users-settings';
 import { getSettingsSingletonInstance } from '/imports/ui/services/settings';
 import MediaService from '/imports/ui/components/media/service';
 import {
@@ -20,7 +20,6 @@ import {
   isValidSynchronizationLayout,
   LAYOUTS_SYNC,
 } from '../utils';
-import { updateSettings } from '/imports/ui/components/settings/service';
 import Session from '/imports/ui/services/storage/in-memory';
 import usePreviousValue from '/imports/ui/hooks/usePreviousValue';
 import useMeeting from '/imports/ui/core/hooks/useMeeting';
@@ -118,17 +117,21 @@ const PushLayoutEngine = (props) => {
     const { selectedLayout: currentLayout } = Settings.layout;
     const hasLayoutEngineLoadedOnce = Session.getItem('hasLayoutEngineLoadedOnce');
 
-    const defaultLayout = LAYOUT_TYPE[getFromUserSettings('bbb_default_layout', null)];
+    const defaultLayoutName = getTextFromUserSettings('bbb_default_layout');
+    const defaultLayout = Object.hasOwn(LAYOUT_TYPE, defaultLayoutName)
+      ? LAYOUT_TYPE[defaultLayoutName] : null;
     const enforcedLayout = LAYOUT_TYPE[enforceLayoutResult] || null;
     const contextLayout = enforcedLayout || defaultLayout
       || meetingLayout || currentLayout;
 
-    Session.setItem('isGridEnabled', currentLayout === LAYOUT_TYPE.UNIFIED_LAYOUT && !presentationIsOpen);
-
-    setLayoutType(
+    // What follows keys off the layout this pass applied, not the one in effect before
+    // it: the two differ whenever the meeting layout arrives after the mount.
+    const appliedLayout = setLayoutType(
       contextLayout,
       setLocalSettings,
     );
+
+    Session.setItem('isGridEnabled', appliedLayout === LAYOUT_TYPE.UNIFIED_LAYOUT && !presentationIsOpen);
 
     const HIDE_PRESENTATION = window.meetingClientSettings.public.layout.hidePresentationOnJoin;
     const shouldOpenPresentation = shouldShowScreenshare || shouldShowExternalVideo;
@@ -142,7 +145,7 @@ const PushLayoutEngine = (props) => {
     MediaService.setPresentationIsOpen(layoutContextDispatch, presentationLastState);
     Session.setItem('presentationLastState', presentationLastState);
 
-    if (currentLayout === LAYOUT_TYPE.UNIFIED_LAYOUT) {
+    if (appliedLayout === LAYOUT_TYPE.UNIFIED_LAYOUT) {
       setTimeout(() => {
         layoutContextDispatch({
           type: ACTIONS.SET_FOCUSED_CAMERA_ID,
@@ -186,7 +189,7 @@ const PushLayoutEngine = (props) => {
         }
       }, 0);
     }
-    if (currentLayout === LAYOUT_TYPE.PARTICIPANTS_AND_CHAT_ONLY) {
+    if (appliedLayout === LAYOUT_TYPE.PARTICIPANTS_AND_CHAT_ONLY) {
       layoutContextDispatch({
         type: ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN,
         value: true,
@@ -212,7 +215,6 @@ const PushLayoutEngine = (props) => {
         || enforceLayoutDidChange;
     const layoutReplicateElements = LAYOUTS_SYNC[selectedLayout][SYNC.REPLICATE_ELEMENTS];
     const layoutPropagateElements = LAYOUTS_SYNC[selectedLayout][SYNC.PROPAGATE_ELEMENTS];
-    const Settings = getSettingsSingletonInstance();
 
     const replicateLayoutType = () => {
       const contextLayout = LAYOUT_TYPE[enforceLayoutResult] || meetingLayout;
@@ -222,8 +224,11 @@ const PushLayoutEngine = (props) => {
       );
     };
 
+    // A change that arrived while still presenter was skipped: catch up on losing the role.
+    const lostPresenter = !isPresenter && prevProps.isPresenter === true;
     const replicatePresentationState = () => {
-      if (meetingPresentationIsOpen !== prevProps.meetingPresentationIsOpen) {
+      if (meetingPresentationIsOpen !== prevProps.meetingPresentationIsOpen
+        || (lostPresenter && presentationIsOpen !== meetingPresentationIsOpen)) {
         layoutContextDispatch({
           type: ACTIONS.SET_PRESENTATION_IS_OPEN,
           value: meetingPresentationIsOpen,
@@ -284,17 +289,6 @@ const PushLayoutEngine = (props) => {
         });
       }
     };
-    // Sync local state of push layout
-    if ((isModerator || isPresenter)
-      && pushLayoutMeetingDidChange
-      && pushLayoutMeeting !== pushLayout) {
-      updateSettings({
-        layout: {
-          ...Settings.layout,
-          pushLayout: pushLayoutMeeting,
-        },
-      }, null, setLocalSettings);
-    }
 
     const notInitialValues = meetingLayoutSetByUserId && meetingLayoutSetByUserId !== 'system';
 
@@ -336,6 +330,14 @@ const PushLayoutEngine = (props) => {
       || focusedCamera !== prevProps.focusedCamera
       || enforceLayoutResult !== prevProps.enforceLayoutResult
       || presentationContentUpdatedAt !== prevProps.presentationContentUpdatedAt;
+    // A follower's presentation state is local (never propagated) and its restore
+    // memory may be stale: on becoming presenter, adopt what is being shown.
+    const becamePresenter = isPresenter && prevProps.isPresenter === false;
+    if (becamePresenter) {
+      Session.setItem('presentationLastState', presentationIsOpen);
+    }
+    const presenterStateDiverged = becamePresenter
+      && presentationIsOpen !== meetingPresentationIsOpen;
 
     if (pushLayoutMeeting !== undefined
       && pushLayout !== prevProps.pushLayout
@@ -356,7 +358,8 @@ const PushLayoutEngine = (props) => {
       // server and overwriting the meeting configured layout type.
       && hasInitiallyPropagated.current
     ) {
-      if (pushLayout && (layoutChanged || pushLayout !== prevProps.pushLayout)) {
+      if (pushLayout
+        && (layoutChanged || presenterStateDiverged || pushLayout !== prevProps.pushLayout)) {
         setMeetingLayout(pushLayout);
       }
     }

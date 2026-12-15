@@ -107,6 +107,10 @@ const intlMessages = defineMessages({
     id: 'app.presentationUploder.upload.rateLimitExceeded',
     description: 'warns the user that they requested too many uploads in a short time',
   },
+  PRESENTATION_UPLOAD_FAILED: {
+    id: 'app.presentationUploder.upload.failed',
+    description: 'error when the upload request failed after it was authorized',
+  },
   PRESENTATION_UPLOAD_UNKNOWN_POD: {
     id: 'app.presentationUploder.conversion.unknownPod',
     description: 'warns the user that the upload could not be assigned to a presentation area',
@@ -538,8 +542,11 @@ export const PresentationUploaderToast = ({
         handleDismissToast(exportToastIdRef.current);
       }
       return p;
-    }).filter((p) => (dismissedItems.length > 0 && !dismissedItems.includes(p.presentationId))
-      || p.exportToChatInProgress);
+    // Only presentations that were exported: uploads in progress (inserts of pages
+    // included) have no export.
+    }).filter((p) => p.exportToChatStatus
+      && ((dismissedItems.length > 0 && !dismissedItems.includes(p.presentationId))
+      || p.exportToChatInProgress));
 
     if (exportingPres && exportingPres.length > 0) {
       if (toast.isActive(exportToastIdRef.current)) {

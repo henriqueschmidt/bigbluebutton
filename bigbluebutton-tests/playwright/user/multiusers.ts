@@ -230,8 +230,8 @@ export class MultiUsers {
     await this.modPage.waitForSelector(e.whiteboard);
 
     // Presenter shares a webcam so the camera dock (and the audio-only tile) is visible.
-    // Audio-only tiles are only surfaced in the unified layout, which is the default
-    // (public.app.defaultSettings.application.selectedLayout = "unified").
+    // Audio-only tiles are only surfaced in the unified layout, the meeting's default
+    // (defaultMeetingLayout=UNIFIED_LAYOUT in bigbluebutton.properties).
     await this.modPage.shareWebcam();
 
     // An attendee joins with microphone and unmutes. Speaking takes the audio floor,
@@ -520,6 +520,22 @@ export class MultiUsers {
     // mute all users except the presenter: a direct crowd-action button in the
     // participants panel now (the manageUsers gear dropdown is gone)
     await this.modPage.waitAndClick(e.usersListSidebarButton);
+    // the crowd-action buttons are named by their visible labels and described by their tooltips
+    const muteAllLocator = this.modPage.page.locator(e.muteAllUsers);
+    await expect(muteAllLocator, 'should name the mute all button after its visible label').toHaveAccessibleName(
+      e.muteAllUsersLabel,
+    );
+    await expect(muteAllLocator, 'should describe what the mute all button does').toHaveAccessibleDescription(
+      e.muteAllUsersDescription,
+    );
+    const lockViewersLocator = this.modPage.page.locator(e.lockViewersButton);
+    await expect(
+      lockViewersLocator,
+      'should name the lock viewers button after its visible label',
+    ).toHaveAccessibleName(e.lockViewersButtonLabel);
+    await expect(lockViewersLocator, 'should describe what the lock viewers button does').toHaveAccessibleDescription(
+      e.lockViewersButtonDescription,
+    );
     await this.modPage.waitAndClick(e.muteAllUsers);
     // check if presenter is not muted
     await this.modPage.checkUserTalkingIndicator();
@@ -635,6 +651,50 @@ export class MultiUsers {
     );
   }
 
+  async clearAllStatusIcon() {
+    await this.modPage.waitForSelector(e.whiteboard);
+    await this.modPage2.waitForSelector(e.whiteboard);
+
+    await this.modPage.waitAndClick(e.reactionsButton);
+    await this.modPage.waitAndClick(`${e.singleReactionButton}:nth-child(1)`);
+    await this.modPage.waitAndClick(e.usersListSidebarButton);
+    await this.modPage.hasText(
+      e.moderatorAvatar,
+      '😃',
+      'should display the smiling emoji in the moderator avatar for the moderator',
+    );
+    await this.modPage.hasText(
+      e.reactionsButton,
+      '😃',
+      'should display the smiling emoji on the reactions button when used',
+    );
+
+    await this.modPage2.waitAndClick(e.reactionsButton);
+    await this.modPage2.waitAndClick(`${e.singleReactionButton}:nth-child(1)`);
+    await this.modPage2.waitAndClick(e.usersListSidebarButton);
+    await this.modPage2.hasText(
+      e.moderatorAvatar,
+      '😃',
+      'should display the smiling emoji in the moderator avatar for the second moderator',
+    );
+    await this.modPage2.hasText(
+      e.reactionsButton,
+      '😃',
+      'should display the smiling emoji on the reactions button when used',
+    );
+
+    await this.modPage.waitAndClick(e.clearAllReactions);
+
+    await expect(
+      this.modPage.page.locator(e.moderatorAvatar).filter({ hasText: '😃' }),
+      'should remove the emoji from the moderator avatar after clearing all reactions',
+    ).toHaveCount(0);
+    await expect(
+      this.modPage2.page.locator(e.moderatorAvatar).filter({ hasText: '😃' }),
+      'should remove the emoji from the second moderator avatar after clearing all reactions',
+    ).toHaveCount(0);
+  }
+
   async removeReaction() {
     await this.modPage.waitAndClick(e.reactionsButton);
     await this.modPage.waitAndClick(`${e.singleReactionButton}:nth-child(1)`);
@@ -690,6 +750,78 @@ export class MultiUsers {
       this.modPage.page.locator(e.reactionsButton),
       'should remove the expired emoji from the reactions button',
     ).not.toContainText('😃');
+  }
+
+  // Rewrites the reaction value delivered to this context, so the rain can be checked with any value
+  async overrideReactionStream(): Promise<(reactionEmoji: string) => void> {
+    let reactionEmoji: string | undefined;
+    await this.context.routeWebSocket(/graphql/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => server.send(message));
+      server.onMessage((message) => {
+        if (!reactionEmoji || typeof message !== 'string' || !message.includes('user_reaction_stream')) {
+          ws.send(message);
+          return;
+        }
+        const parsed = JSON.parse(message);
+        const reactions = parsed?.payload?.data?.user_reaction_stream;
+        if (Array.isArray(reactions)) {
+          const rewrittenMessage = {
+            ...parsed,
+            payload: {
+              ...parsed.payload,
+              data: {
+                ...parsed.payload.data,
+                user_reaction_stream: reactions.map((reaction) => ({
+                  ...reaction,
+                  reactionEmoji,
+                })),
+              },
+            },
+          };
+          ws.send(JSON.stringify(rewrittenMessage));
+          return;
+        }
+        ws.send(JSON.stringify(parsed));
+      });
+    });
+    return (value: string) => {
+      reactionEmoji = value;
+    };
+  }
+
+  async emojiRainTextTest(setReactionEmoji: (value: string) => void) {
+    const textReaction = '<i data-test="emojiRainTextFixture">x</i>';
+    const emojiRainLocator = this.modPage.page.locator(e.emojiRain);
+
+    await this.modPage.waitForSelector(e.whiteboard);
+    await this.modPage.waitAndClick(e.reactionsButton);
+    await this.modPage.waitAndClick(`${e.singleReactionButton}:nth-child(1)`);
+    await expect(emojiRainLocator.first(), 'should display the reaction emoji in the emoji rain').toHaveText('😃', {
+      timeout: ELEMENT_WAIT_TIME,
+    });
+    await expect(emojiRainLocator, 'should stop displaying the emoji rain').toHaveCount(0, {
+      timeout: ELEMENT_WAIT_TIME,
+    });
+
+    setReactionEmoji(textReaction);
+    await this.modPage.waitAndClick(e.reactionsButton);
+    await this.modPage.waitAndClick(`${e.singleReactionButton}:nth-child(5)`);
+    const renderedReaction = emojiRainLocator.first();
+    await expect(renderedReaction, 'should display the reaction value as text').toHaveText(textReaction, {
+      timeout: ELEMENT_WAIT_TIME,
+    });
+    const renderedValue = await renderedReaction.evaluate((element) => {
+      const textElement = element.querySelector('text');
+      return {
+        text: textElement?.textContent,
+        childElementCount: textElement?.childElementCount,
+      };
+    });
+    expect(renderedValue, 'should render the reaction value as literal text').toEqual({
+      text: textReaction,
+      childElementCount: 0,
+    });
   }
 
   async emojiRainTest(isEmojiRainEnabled: boolean) {
@@ -776,30 +908,68 @@ export class MultiUsers {
       'the second reaction should be sent while the first burst is still on screen',
     ).toBeLessThan(EMOJI_RAIN_BURST_DURATION);
 
-    // Lower bound per emoji: the rain component re-runs its effect on every render, so a re-render within a
-    // second of a reaction replays that burst (seen on about one run in eight). A replay is not a throttle,
-    // so the counts are capped at the burst size and only a missing burst fails the check.
-    const readCappedCounts = async () => {
+    const readCounts = async () => {
       const counts = await this.modPage.page.evaluate(
         () => (window as unknown as { emojiRainCounts: Record<string, number> }).emojiRainCounts,
       );
       return Object.fromEntries(
-        [firstReaction, secondReaction].map((index) => [
-          reactionEmojis[index],
-          Math.min(counts[reactionEmojis[index]] ?? 0, numberOfEmojis),
-        ]),
+        [firstReaction, secondReaction].map((index) => [reactionEmojis[index], counts[reactionEmojis[index]] ?? 0]),
       );
     };
+    const expectedCounts = {
+      [reactionEmojis[firstReaction]]: numberOfEmojis,
+      [reactionEmojis[secondReaction]]: numberOfEmojis,
+    };
     await expect
-      .poll(readCappedCounts, {
+      .poll(readCounts, {
         message: `each of the two reactions should rain ${numberOfEmojis} emojis; the second one is not throttled`,
         timeout: ELEMENT_WAIT_TIME,
       })
-      .toEqual({ [reactionEmojis[firstReaction]]: numberOfEmojis, [reactionEmojis[secondReaction]]: numberOfEmojis });
+      .toEqual(expectedCounts);
     await expect(
       this.modPage.page.locator(e.emojiRain),
       'should remove the rain elements after the bursts',
     ).toHaveCount(0, { timeout: ELEMENT_WAIT_TIME });
+    expect(await readCounts(), 'should not replay a burst after it has rained').toEqual(expectedCounts);
+  }
+
+  /**
+   * Raising the hand re-renders the app shell, which used to hand the rain a new reactions array and replay
+   * every reaction still inside its one-second window. One reaction followed by a raised hand must rain
+   * exactly one burst.
+   */
+  async emojiRainOnceWhenRaisingHandAfterReaction(numberOfEmojis: number) {
+    expect(this.modPage.settings?.emojiRain, 'emojiRain.enabled should be on for this check').toBe(true);
+    await this.modPage.waitForSelector(e.whiteboard);
+    await this.modPage.waitForSelector(e.emojiRainContainer);
+
+    await this.modPage.page.evaluate((containerSelector) => {
+      const counter = { added: 0 };
+      (window as unknown as { emojiRainCounter: { added: number } }).emojiRainCounter = counter;
+      const observer = new MutationObserver((mutations) => {
+        mutations.forEach((mutation) => {
+          counter.added += mutation.addedNodes.length;
+        });
+      });
+      observer.observe(document.querySelector(containerSelector) as Element, { childList: true });
+    }, e.emojiRainContainer);
+
+    await this.modPage.waitAndClick(e.reactionsButton);
+    await this.modPage.waitAndClick(`${e.singleReactionButton}:nth-child(1)`);
+    const reactionSentAt = Date.now();
+    await this.modPage.waitAndClick(e.raiseHandBtn);
+    expect(
+      Date.now() - reactionSentAt,
+      'the hand should be raised while the reaction is still inside the one-second rain window',
+    ).toBeLessThan(1000);
+    await this.modPage.hasElement(e.lowerHandBtn, 'should display the lower hand button after raising the hand');
+
+    // Wait past the one-second window so a replay, if any, has happened before counting.
+    await this.modPage.page.waitForTimeout(EMOJI_RAIN_BURST_DURATION);
+    const added = await this.modPage.page.evaluate(
+      () => (window as unknown as { emojiRainCounter: { added: number } }).emojiRainCounter.added,
+    );
+    expect(added, `one reaction should rain exactly ${numberOfEmojis} emojis`).toBe(numberOfEmojis);
   }
 
   async leaveMeeting() {

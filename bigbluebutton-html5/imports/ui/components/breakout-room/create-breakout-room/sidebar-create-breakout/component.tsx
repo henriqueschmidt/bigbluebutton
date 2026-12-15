@@ -25,12 +25,16 @@ import { getRemainingMeetingTime, isNewTimeValid } from '/imports/ui/core/utils/
 import {
   useIsImportPresentationWithAnnotationsFromBreakoutRoomsEnabled,
   useIsImportSharedNotesFromBreakoutRoomsEnabled,
+  useIsLockSettingsEnabled,
 } from '/imports/ui/services/features';
 import PanelHeader from '/imports/ui/components/common/panel-header/component';
 
 const MIN_BREAKOUT_TIME = 300;
 const DEFAULT_SIDEBAR_BREAKOUT_TIME = 15;
 const CURRENT_SLIDE_PREFIX = 'current-';
+// Mirrors bbb-web's default for breakoutRoomsCapture*Filename (ParamsProcessorUtil CONF_NAME): the value it
+// stores when the create call gives no file name. A server value, not a client setting: keep it in sync.
+const SERVER_DEFAULT_CAPTURE_FILENAME = '%%CONFNAME%%';
 
 const intlMessages = defineMessages({
   breakoutTitle: {
@@ -112,6 +116,10 @@ const intlMessages = defineMessages({
   infoBannerGotIt: {
     id: 'app.createBreakoutRoom.infoBannerGotIt',
     description: 'Info banner got it button',
+  },
+  infoBannerClose: {
+    id: 'app.createBreakoutRoom.infoBannerClose',
+    description: 'Info banner close button label',
   },
   startLabel: {
     id: 'app.createBreakoutRoom.start',
@@ -200,17 +208,20 @@ const CreateTimerPicker = React.memo(({ minBreakoutTime, onDurationChange }: Cre
               setHours(Math.max(0, Math.min(23, Number(e.target.value))));
             }}
             aria-label={intl.formatMessage(intlMessages.timerHours)}
+            aria-valuetext={String(hours)}
           />
           <Styled.InputArrows>
             <Styled.InputArrowButton
               type="button"
               onClick={() => setHours((h) => Math.min(23, h + 1))}
-              aria-label={intl.formatMessage(intlMessages.increaseBreakoutTime)}
+              aria-label={`${intl.formatMessage(intlMessages.increaseBreakoutTime)}
+              ${intl.formatMessage(intlMessages.timerHours)}`}
             />
             <Styled.InputArrowButtonDown
               type="button"
               onClick={() => setHours((h) => Math.max(0, h - 1))}
-              aria-label={intl.formatMessage(intlMessages.decreaseBreakoutTime)}
+              aria-label={`${intl.formatMessage(intlMessages.decreaseBreakoutTime)}
+              ${intl.formatMessage(intlMessages.timerHours)}`}
             />
           </Styled.InputArrows>
           <Styled.TimeUnitLabel>
@@ -227,18 +238,21 @@ const CreateTimerPicker = React.memo(({ minBreakoutTime, onDurationChange }: Cre
               setMinutes(Math.max(0, Math.min(59, Number(e.target.value))));
             }}
             aria-label={intl.formatMessage(intlMessages.timerMinutes)}
+            aria-valuetext={String(minutes)}
             data-test="durationTime"
           />
           <Styled.InputArrows>
             <Styled.InputArrowButton
               type="button"
               onClick={() => setMinutes((m) => Math.min(59, m + 1))}
-              aria-label={intl.formatMessage(intlMessages.increaseBreakoutTime)}
+              aria-label={`${intl.formatMessage(intlMessages.increaseBreakoutTime)}
+              ${intl.formatMessage(intlMessages.timerMinutes)}`}
             />
             <Styled.InputArrowButtonDown
               type="button"
               onClick={() => setMinutes((m) => Math.max(0, m - 1))}
-              aria-label={intl.formatMessage(intlMessages.decreaseBreakoutTime)}
+              aria-label={`${intl.formatMessage(intlMessages.decreaseBreakoutTime)}
+              ${intl.formatMessage(intlMessages.timerMinutes)}`}
             />
           </Styled.InputArrows>
           <Styled.TimeUnitLabel>
@@ -255,17 +269,20 @@ const CreateTimerPicker = React.memo(({ minBreakoutTime, onDurationChange }: Cre
               setSeconds(Math.max(0, Math.min(59, Number(e.target.value))));
             }}
             aria-label={intl.formatMessage(intlMessages.timerSeconds)}
+            aria-valuetext={String(seconds)}
           />
           <Styled.InputArrows>
             <Styled.InputArrowButton
               type="button"
               onClick={() => setSeconds((s) => Math.min(59, s + 1))}
-              aria-label={intl.formatMessage(intlMessages.increaseBreakoutTime)}
+              aria-label={`${intl.formatMessage(intlMessages.increaseBreakoutTime)}
+              ${intl.formatMessage(intlMessages.timerSeconds)}`}
             />
             <Styled.InputArrowButtonDown
               type="button"
               onClick={() => setSeconds((s) => Math.max(0, s - 1))}
-              aria-label={intl.formatMessage(intlMessages.decreaseBreakoutTime)}
+              aria-label={`${intl.formatMessage(intlMessages.decreaseBreakoutTime)}
+              ${intl.formatMessage(intlMessages.timerSeconds)}`}
             />
           </Styled.InputArrows>
           <Styled.TimeUnitLabel>
@@ -290,6 +307,10 @@ interface SidebarCreateBreakoutProps {
   presentations: Presentation[];
   currentPresentation: string;
   isBreakoutRecordable: boolean;
+  meetingCapturesSlides: boolean;
+  meetingCapturesNotes: boolean;
+  meetingSlidesFilename: string;
+  meetingNotesFilename: string;
   groups: Array<{ groupId: string; name: string; usersExtId: string[] }>;
   durationInSeconds: number;
   createdTime: number;
@@ -301,6 +322,10 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
   presentations,
   currentPresentation,
   isBreakoutRecordable,
+  meetingCapturesSlides,
+  meetingCapturesNotes,
+  meetingSlidesFilename,
+  meetingNotesFilename,
   groups,
   durationInSeconds,
   createdTime,
@@ -326,10 +351,14 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
 
   const isImportPresentationWithAnnotationsEnabled = useIsImportPresentationWithAnnotationsFromBreakoutRoomsEnabled();
   const isImportSharedNotesEnabled = useIsImportSharedNotesFromBreakoutRoomsEnabled();
+  const isLockSettingsEnabled = useIsLockSettingsEnabled();
 
-  const captureWhiteboardByDefault = BREAKOUT_SETTINGS.captureWhiteboardByDefault
+  // breakoutRoomsCaptureSlides / breakoutRoomsCaptureNotes from the create call pre-tick the options
+  // too. bbb-web stores its fixed default (false) when they are not given, and the panel cannot tell
+  // that from an explicit false, so they can switch an option on, not off.
+  const captureWhiteboardByDefault = (BREAKOUT_SETTINGS.captureWhiteboardByDefault || meetingCapturesSlides)
     && isImportPresentationWithAnnotationsEnabled;
-  const captureSharedNotesByDefault = BREAKOUT_SETTINGS.captureSharedNotesByDefault
+  const captureSharedNotesByDefault = (BREAKOUT_SETTINGS.captureSharedNotesByDefault || meetingCapturesNotes)
     && isImportSharedNotesEnabled;
   // lockBreakoutRecordingSetting takes the recording decision away from the moderator:
   // the rooms are recorded whenever the meeting allows it (breakoutRoomsRecord)
@@ -343,7 +372,7 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
   const [freeJoin, setFreeJoin] = useState(allowUserChooseRoomByDefault);
   const [captureSlides, setCaptureSlides] = useState(captureWhiteboardByDefault);
   const [captureNotes, setCaptureNotes] = useState(captureSharedNotesByDefault);
-  const [record, setRecord] = useState(forceRecord || recordRoomByDefault || false);
+  const [record, setRecord] = useState(isBreakoutRecordable && (forceRecord || recordRoomByDefault || false));
   const [inviteMods, setInviteMods] = useState(inviteModsByDefault);
   const [leastOneUserIsValid, setLeastOneUserIsValid] = useState(false);
   const [roomPresentations, setRoomPresentations] = useState<RoomPresentations>([]);
@@ -399,14 +428,22 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
     return `${CURRENT_SLIDE_PREFIX}${presentationToUse}`;
   };
 
-  const getCaptureFilename = (roomName: string, slides: boolean = true) => {
-    const captureType = slides
-      ? intl.formatMessage(intlMessages.captureSlidesType)
-      : intl.formatMessage(intlMessages.captureNotesType);
-    const fileName = `${roomName.replace(/\s/g, '_')}_${captureType}`.replace(/ /g, '_');
-    const fileNameDuplicatedCount = presentations.filter(
-      (pres) => pres.name?.startsWith(fileName),
-    ).length;
+  // takenNames: the names already given to the other rooms of the same batch
+  const getCaptureFilename = (roomName: string, slides: boolean, takenNames: string[]) => {
+    const meetingFilename = slides ? meetingSlidesFilename : meetingNotesFilename;
+    let fileName = meetingFilename;
+    if (!meetingFilename || meetingFilename === SERVER_DEFAULT_CAPTURE_FILENAME) {
+      const captureType = slides
+        ? intl.formatMessage(intlMessages.captureSlidesType)
+        : intl.formatMessage(intlMessages.captureNotesType);
+      fileName = `${roomName.replace(/\s/g, '_')}_${captureType}`.replace(/ /g, '_');
+    }
+    // fileName itself, its numbered copies "fileName(N)" and the uploaded "fileName.pdf", but not
+    // another name that merely starts with it ("cap-slide" for "cap")
+    const isTaken = (name?: string) => !!name?.startsWith(fileName)
+      && ['', '(', '.'].includes(name.charAt(fileName.length));
+    const fileNameDuplicatedCount = [...presentations.map((pres) => pres.name), ...takenNames]
+      .filter(isTaken).length;
     return fileNameDuplicatedCount === 0 ? fileName : `${fileName}(${fileNameDuplicatedCount + 1})`;
   };
 
@@ -427,6 +464,12 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
 
     const rooms = roomsRef.current;
     const roomsArray: RoomToWithSettings[] = [];
+    const captureFilenames: string[] = [];
+    const nextCaptureFilename = (roomName: string, slides: boolean) => {
+      const fileName = getCaptureFilename(roomName, slides, captureFilenames);
+      captureFilenames.push(fileName);
+      return fileName;
+    };
 
     for (let i = 0; i < numberOfRooms; i += 1) {
       const roomNumber = i + 1;
@@ -435,8 +478,8 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
         roomsArray.push({
           name: r.name,
           sequence: r.id,
-          captureNotesFilename: getCaptureFilename(r.name, false),
-          captureSlidesFilename: getCaptureFilename(r.name, true),
+          captureNotesFilename: nextCaptureFilename(r.name, false),
+          captureSlidesFilename: nextCaptureFilename(r.name, true),
           isDefaultName: r.name === intl.formatMessage(intlMessages.breakoutRoom, { roomNumber: r.id }),
           users: r.users.map((u) => u.userId),
           freeJoin,
@@ -449,8 +492,8 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
         roomsArray.push({
           name: defaultName,
           sequence: roomNumber,
-          captureNotesFilename: getCaptureFilename(defaultName, false),
-          captureSlidesFilename: getCaptureFilename(defaultName, true),
+          captureNotesFilename: nextCaptureFilename(defaultName, false),
+          captureSlidesFilename: nextCaptureFilename(defaultName, true),
           isDefaultName: true,
           freeJoin,
           shortName: defaultName,
@@ -468,7 +511,7 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
 
     createBreakoutRoom({
       variables: {
-        record,
+        record: isBreakoutRecordable && record,
         captureNotes,
         captureSlides,
         durationInSeconds: breakoutDuration,
@@ -481,8 +524,10 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
       layoutContextDispatch({ type: ACTIONS.SET_SIDEBAR_CONTENT_PANEL, value: PANELS.BREAKOUT });
     });
   }, [
-    numberOfRooms, freeJoin, record, captureNotes,
+    numberOfRooms, freeJoin, record, isBreakoutRecordable, captureNotes,
     captureSlides, inviteMods, inheritLockSettings, roomPresentations,
+    presentations, currentPresentation, meetingSlidesFilename, meetingNotesFilename,
+    durationInSeconds, createdTime, timeSync,
   ]);
 
   const roomPadNum = (n: number) => n.toString().padStart(2, '0');
@@ -577,11 +622,11 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
       label: intl.formatMessage(intlMessages.inheritLockSettings),
       checked: inheritLockSettings,
       onChange: () => setInheritLockSettings(!inheritLockSettings),
-      allowed: true,
+      allowed: isLockSettingsEnabled,
     },
   ], [freeJoin, record, captureSlides, captureNotes, inviteMods, inheritLockSettings,
     isBreakoutRecordable, isImportPresentationWithAnnotationsEnabled,
-    isImportSharedNotesEnabled, offerRecordingForBreakouts, forceRecord]);
+    isImportSharedNotesEnabled, offerRecordingForBreakouts, forceRecord, isLockSettingsEnabled]);
 
   return (
     <Styled.PanelContent>
@@ -600,7 +645,7 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
       <Styled.Separator />
 
       <Styled.ControlsRow>
-        <Styled.RoomCountControl>
+        <Styled.RoomCountControl className="bbb-breakout-room-count">
           <TooltipContainer title={intl.formatMessage(intlMessages.decreaseRooms)}>
             <Styled.RoomCountArrow
               onClick={decreaseRooms}
@@ -642,13 +687,14 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
         onClick={() => setMoreOptionsOpen(!moreOptionsOpen)}
         aria-label={intl.formatMessage(intlMessages.moreOptions)}
         aria-expanded={moreOptionsOpen}
+        aria-controls="breakout-more-options"
       >
         <Styled.ExpandIcon $expanded={moreOptionsOpen}>
           <ExpandMoreIcon />
         </Styled.ExpandIcon>
         {intl.formatMessage(intlMessages.moreOptions)}
       </Styled.MoreOptionsToggle>
-      <Styled.MoreOptionsContent $expanded={moreOptionsOpen}>
+      <Styled.MoreOptionsContent id="breakout-more-options" $expanded={moreOptionsOpen}>
         {optionsConfig.filter((o) => o.allowed).map((opt) => {
           const switchId = (opt as { inputId?: string }).inputId ?? `opt-${opt.key}`;
           return (
@@ -684,7 +730,7 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
             </Styled.InfoText>
             <Styled.InfoClose
               onClick={() => setInfoBannerVisible(false)}
-              aria-label={intl.formatMessage(intlMessages.dismissLabel)}
+              aria-label={intl.formatMessage(intlMessages.infoBannerClose)}
             >
               ✕
             </Styled.InfoClose>
@@ -722,10 +768,12 @@ const SidebarCreateBreakout: React.FC<SidebarCreateBreakoutProps> = ({
           <Styled.StartButtonWrapper>
             <BBButton
               variant="primary"
+              className="bbb-action-button bbb-action-button--primary"
               disabled={!canStart}
               onClick={handleCreateRoom}
               label={intl.formatMessage(intlMessages.startLabel)}
               dataTest="createBreakoutRoomsButton"
+              fullWidth
             />
           </Styled.StartButtonWrapper>
         );

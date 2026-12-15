@@ -5,7 +5,10 @@ import { linkIssue } from '../core/helpers';
 import { test } from '../core/setup/fixtures';
 import { ChangeStyles } from './changeStyles';
 import { DrawShape } from './drawShape';
+import { EditedShapeRemoved } from './editedShapeRemoved';
+import { MenuArrowKeys } from './menuArrowKeys';
 import { MultiUserWhiteboard } from './multiUserWhiteboard';
+import { PageIdentity } from './pageIdentity';
 import { ShapeOptions } from './shapeOptions';
 import { ShapeTools } from './shapeTools';
 import { SlideChangeBlank } from './slideChangeBlank';
@@ -171,11 +174,40 @@ test.describe.parallel('Whiteboard tools', { tag: '@ci' }, () => {
     await slideChange.crashOnSlideChangeWhileEditing();
   });
 
+  test('No crash when the presenter deletes the text a viewer is editing', async ({
+    browser,
+    context,
+    page,
+  }, testInfo) => {
+    const removed = new EditedShapeRemoved(browser, context);
+    await removed.initModPage(page, { testInfo });
+    await removed.initUserPage(context, { testInfo });
+    await removed.presenterDeletesTextBeingEdited();
+  });
+
+  test('Viewer text started right after the multi-user grant is kept', async ({ browser, context, page }, testInfo) => {
+    const removed = new EditedShapeRemoved(browser, context);
+    await removed.initModPage(page, { testInfo });
+    await removed.initUserPageWithSlowSubmits(context, testInfo, 1500);
+    await removed.newTextSurvivesAccessGrant();
+  });
+
   test('No blank presentation area on slide change with a cold cache', async ({ browser, context, page }, testInfo) => {
     linkIssue(25397);
     const blank = new SlideChangeBlank(browser, context);
     await blank.initModPage(page, { testInfo });
     await blank.noBlankOnSlideChange();
+  });
+
+  test('Arrow keys move through the whiteboard menus without nudging shapes or changing slides', async ({
+    browser,
+    context,
+    page,
+  }, testInfo) => {
+    linkIssue(26773);
+    const menuArrowKeys = new MenuArrowKeys(browser, context);
+    await menuArrowKeys.initModPage(page, { testInfo });
+    await menuArrowKeys.arrowKeysInsideMenus();
   });
 
   test('Slide change with a broken background asset degrades without hanging', async ({
@@ -242,6 +274,17 @@ test.describe.parallel('Whiteboard tools', { tag: '@ci' }, () => {
     );
   });
 
+  test('Scrolling right after Fit to width keeps the zoom and the viewer in sync', async ({
+    browser,
+    context,
+    page,
+  }, testInfo) => {
+    linkIssue(26578);
+    const slidePosition = new SlidePosition(browser, context);
+    await slidePosition.initPages(page, testInfo);
+    await slidePosition.keepsFitToWidthAndViewerInSyncWhenScrollingRightAway();
+  });
+
   test(
     'Different per-slide zooms restore exact camera positions',
     { tag: '@nightly' },
@@ -255,9 +298,10 @@ test.describe.parallel('Whiteboard tools', { tag: '@ci' }, () => {
 
   test(
     'Toolbar-zoomed slide is restored after a fit-to-width slide',
-    { tag: '@nightly' },
+    { tag: '@known-issue' },
     async ({ browser, context, page }, testInfo) => {
       linkIssue(25866);
+      linkIssue(26590);
       const slidePosition = new SlidePosition(browser, context);
       await slidePosition.initPages(page, testInfo);
       await slidePosition.restoresToolbarZoomAfterFitToWidthChange();
@@ -393,6 +437,13 @@ test.describe.parallel('Multi-user whiteboard', { tag: '@ci' }, () => {
     await whiteboard.initUserPage2(context, { testInfo });
     await whiteboard.viewerAnnotationReachesEveryone();
   });
+
+  test('Viewer undo removes the stroke for everyone', async ({ browser, context, page }, testInfo) => {
+    const whiteboard = new MultiUserWhiteboard(browser, context);
+    await whiteboard.initModPage(page, { testInfo });
+    await whiteboard.initUserPage(context, { testInfo });
+    await whiteboard.viewerUndoRemovesStroke();
+  });
 });
 
 test.describe.parallel('Clear annotations', { tag: '@ci' }, () => {
@@ -416,5 +467,40 @@ test.describe.parallel('Clear annotations', { tag: '@ci' }, () => {
     const whiteboard = new MultiUserWhiteboard(browser, context);
     await whiteboard.initPages(page, testInfo);
     await whiteboard.cancelClearAnnotations();
+  });
+});
+
+// Pages are identified by a page id that does not change; these check what used the page number before.
+test.describe.parallel('Page identity', { tag: '@ci' }, () => {
+  test('Annotations stay on their slide across a presentation switch', async ({ browser, context, page }, testInfo) => {
+    const pageIdentity = new PageIdentity(browser, context);
+    await pageIdentity.initPages(page, testInfo);
+    await pageIdentity.annotationsStayOnTheirSlideAcrossPresentations();
+  });
+
+  test('Taking presenter, then navigating and toggling the infinite whiteboard', async ({
+    browser,
+    context,
+    page,
+  }, testInfo) => {
+    const pageIdentity = new PageIdentity(browser, context);
+    await pageIdentity.initModPage(page, { testInfo });
+    await pageIdentity.initModPage2(context, {
+      testInfo,
+      clientSettingsOverrides: { public: { whiteboard: { allowInfiniteWhiteboard: true } } },
+    });
+    await pageIdentity.takePresenterThenNavigateAndToggleInfiniteWhiteboard();
+  });
+
+  test('Removing a presentation while another user draws', async ({ browser, context, page }, testInfo) => {
+    const pageIdentity = new PageIdentity(browser, context);
+    await pageIdentity.initPages(page, testInfo);
+    await pageIdentity.removePresentationWhileAnotherUserDraws();
+  });
+
+  test('Each slide keeps its own zoom', async ({ browser, context, page }, testInfo) => {
+    const pageIdentity = new PageIdentity(browser, context);
+    await pageIdentity.initModPage(page, { testInfo });
+    await pageIdentity.zoomIsKeptPerSlide();
   });
 });

@@ -153,6 +153,8 @@ Monitoring:
 
 Administration:
    --rebuild <internal meetingID>      rebuild the output for the given internal meetingID
+   --format <recording format name>    with --rebuild, --rebuildall or --republish,
+                                       act on only one playback format (see --list-workflows)
    --rebuildall                        rebuild every recording
    --delete <internal meetingID>       delete one meeting and recording
    --deleteall                         delete all meetings and recordings
@@ -169,8 +171,8 @@ Administration:
 
 | Name                    | Path (file)                                                 | Description |
 | :-----------------------| :-----------------------------------------------------------| :-----------|
-| webcamsOnlyForModerator | /usr/share/bbb-web/WEB-INF/classes/bigbluebutton.properties | If true, only the moderator's cam will be showed in playback depending on how the `show_moderator_viewpoint`. It can be changed in the ongoing meeting|
-| show_moderator_viewpoint | /usr/local/bigbluebutton/core/scripts/bigbluebutton.yml | If false, the viewer's point of view will be showed, meaning that if the above property is set to true, only the moderator's camera will be displayed. |
+| webcamsOnlyForModerator | /etc/bigbluebutton/bbb-web.properties (override of /usr/share/bbb-web/WEB-INF/classes/bigbluebutton.properties) | If true, only the moderator's cam will be showed in playback depending on how the `show_moderator_viewpoint`. It can be changed in the ongoing meeting|
+| show_moderator_viewpoint | /etc/bigbluebutton/recording/recording.yml (override of /usr/local/bigbluebutton/core/scripts/bigbluebutton.yml) | If false, the viewer's point of view will be showed, meaning that if the above property is set to true, only the moderator's camera will be displayed. |
 
 
 #### Useful terms
@@ -254,9 +256,18 @@ Internal MeetingID                   Time   APVD APVDE RAS Slides Processed Publ
    CGroup: /system.slice/bbb-rap-resque-worker.service
            ├─ /usr/bin/rake -f ../Rakefile resque:workers >> /var/log/bigbluebutton/bbb-rap-worker.log
            ├─ /usr/bin/ruby /usr/bin/rake -f ../Rakefile resque:workers
-           └─ Waiting for rap:archive,rap:publish,rap:process,rap:sanity,rap:captions,rap:events
+           └─ Waiting for rap:publish,rap:process,rap:sanity,rap:captions,rap:events
+
+● bbb-rap-archive-worker.service - BigBlueButton resque worker for recording archives
+   Loaded: loaded (/usr/lib/systemd/system/bbb-rap-archive-worker.service; enabled)
+   Active: active (running) since Tue 2022-03-01 18:27:19 CET; 2 weeks 0 days ago
+   CGroup: /system.slice/bbb-rap-archive-worker.service
+           ├─ /usr/bin/ruby /usr/bin/rake -f ../Rakefile resque:workers
+           └─ Waiting for rap:archive
 --
 ```
+
+To check from outside the server whether it still has recordings to process, for example before taking it out of service, use the [getRecordingProcessingInfo](/development/api#get-post-getrecordingprocessinginfo) API call. It counts the recordings queued, running and failed, and needs no shell on the server.
 
 #### Rebuild a recording
 
@@ -267,6 +278,31 @@ If you run `bbb-record --rebuild` on a recording where the process and publish s
 ```bash
 $ sudo bbb-record --rebuild 29173583cf1ca21508b2efd7db566090bbefb36a-1647630316965
 ```
+
+#### Rebuild a single recording format
+
+Adding `--format` to `--rebuild` re-processes and re-publishes only the named
+playback format, leaving the sanity step and every other format's output alone.
+Rebuilding every format takes a long time, so this is useful when a single
+format failed, or when testing changes to one format's scripts.
+
+```bash
+$ sudo bbb-record --rebuild 29173583cf1ca21508b2efd7db566090bbefb36a-1647630316965 --format video
+```
+
+The format has to be *enabled* in the recording steps, not merely installed.
+`bbb-record --list-workflows` prints both lists, and installing a
+`bbb-playback-formatname` package does not enable the format on its own (see
+[#12241](https://github.com/bigbluebutton/bigbluebutton/issues/12241) and
+[Install additional recording processing formats](/administration/customize#install-additional-recording-processing-formats)).
+A format with no `process:formatname` step would have its existing output
+removed and never republished, so `bbb-record` refuses it and changes nothing.
+
+A format the meeting opted out of with `meta_bbb-disable-recording-formats` is
+also refused, so that a rebuild cannot undo the opt-out. A meeting without
+recording marks is refused too: rebuild it without `--format` to process it.
+
+`--format` also works with `--rebuildall` and `--republish`.
 
 #### Rebuild every recording
 
@@ -371,6 +407,9 @@ $ sudo bbb-record --republish 29173583cf1ca21508b2efd7db566090bbefb36a-164763031
 The processed files of a format, under `/var/bigbluebutton/recording/process/<format>/<meetingId>`, are removed once that format publishes successfully. For a recording that published correctly, `bbb-record` reports that the processed files do not exist; use `--rebuild` for it instead.
 
 Without a meeting ID, `bbb-record --republish` does this for every recording in your server.
+
+Add `--format` to republish only one playback format, as described in
+[Rebuild a single recording format](#rebuild-a-single-recording-format).
 
 ### For Developers
 
@@ -525,7 +564,7 @@ First, stop the recording service and create the required temporary directories:
 
 ```bash
 systemctl stop bbb-rap-starter
-systemctl stop bbb-rap-resque-worker
+systemctl stop bbb-rap-resque-worker bbb-rap-archive-worker
 ```
 
 ```bash
@@ -656,7 +695,7 @@ Notice we appended "presentation" to the meetingId, this will tell the script to
 You can deploy your changes by running `deploy.sh` and restarting the recording-related services:
 ```
 systemctl restart bbb-rap-starter
-systemctl restart bbb-rap-resque-worker
+systemctl restart bbb-rap-resque-worker bbb-rap-archive-worker
 ```
 
 `deploy.sh` does not install the players for recordings made with BigBlueButton 0.81 and 0.9. If you need them on a development server, build and install the `bbb-playback-presentation-legacy` package (`build/setup.sh bbb-playback-presentation-legacy`), as described in [play recordings made with BigBlueButton 0.81 or 0.9](/administration/customize#play-recordings-made-with-bigbluebutton-081-or-09).
@@ -686,7 +725,7 @@ At last, if it is the first time you set one other recording format, you may hav
 
 ```
 systemctl restart bbb-rap-starter
-systemctl restart bbb-rap-resque-worker
+systemctl restart bbb-rap-resque-worker bbb-rap-archive-worker
 systemctl reload nginx
 ```
 
@@ -736,7 +775,7 @@ Restarting the recording-related services may also help:
 
 ```bash
 systemctl restart bbb-rap-starter
-systemctl restart bbb-rap-resque-worker
+systemctl restart bbb-rap-resque-worker bbb-rap-archive-worker
 ```
 
 #### Understanding output from bbb-record --watch
@@ -758,7 +797,7 @@ Once the meeting has finished, an **_X_** should appear under **R**. If it doesn
 
 - all users left the meeting.
 
-- the parameter `meetingExpireWhenLastUserLeftInMinutes` in `/usr/share/bbb-web/WEB-INF/classes/bigbluebutton.properties` is not set to a big value (defaults to 1).
+- the `bbb-web` property `meetingExpireWhenLastUserLeftInMinutes` (default 1, set in `/etc/bigbluebutton/bbb-web.properties`) is not set to a big value.
 
 - the parameter `record=true` was passed in the `create` API call; if not, the meeting was not recorded.
 
@@ -925,7 +964,7 @@ The sections that follow cover the types of events you will encounter in `events
 
 | Event                      | Attributes                                                                                                                                |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| ConversionCompletedEvent   | - originalFilename<br/>- timestampUTC<br/> - presentationName<br/>- podId<br/> -share<br/>- date                                          |
+| ConversionCompletedEvent   | - originalFilename<br/>- timestampUTC<br/>- presentationName<br/>- podId<br/>- pageIds<br/>- date                                         |
 | ResizeAndMoveSlideEvent    | - timestampUTC<br/>- xOffset<br/>- presentationName<br/>- podId<br/>- heightRatio<br/>- id<br/>- date<br/>- yOffset<br/>- widthRatio      |
 | SharePresentationEvent     | - timestampUTC<br/>- presentationName<br/>- podId<br/>- share<br/>- date                                                                  |
 | GotoSlideEvent             | - timestampUTC<br/>- presentationName<br/>- podId<br/>- id<br/>- slide<br/>- date                                                         |
@@ -942,6 +981,55 @@ The sections that follow cover the types of events you will encounter in `events
 | AddShapeEvent (poll)      | - num_responders <br/>- status<br/>- userId<br/>- result<br/>- whiteboardId<br/>- position<br/>- num_respondents<br/>- id<br/>- pageNumber<br/>- presentation<br/>- dataPoints<br/>- timestampUTC<br/>- date<br/>- pollType<br/>- type<br/>- shapeId |
 | UndoAnnotationEvent       | - timestampUTC<br/>- date<br/>- whiteboardID<br/>- pageNumber<br/>- userId<br/>- shapeId<br/>- presentation                                                                                                                                          |
 | WhiteboardCursorMoveEvent | - timestampUTC<br/>- xOffset<br/>- date<br/>- whiteboardId<br/>- pageNumber<br/>- userId<br/>- yOffset<br/>- presentation                                                                                                                            |
+| AddTldrawShapeEvent       | - timestampUTC<br/>- date<br/>- presentation<br/>- pageNumber<br/>- whiteboardId<br/>- userId<br/>- shapeId<br/>- shapeData                                                                                                                          |
+| DeleteTldrawShapeEvent    | - timestampUTC<br/>- date<br/>- presentation<br/>- pageNumber<br/>- whiteboardId<br/>- userId<br/>- shapeId                                                                                                                                          |
+
+### Page ids in recordings
+
+Since BigBlueButton 4.1 (`bbb_version="4.1.0"` on the `<recording>` element), every presentation page has a page id: a string that never changes, given to the page when its presentation is converted. Events name a page by its page id; earlier recordings named it `<presentationName>/<pageNumber>`, with a 1-based page number. Treat a page id as an opaque string.
+
+**ConversionCompletedEvent**
+
+| Attribute        | Type   | Description                                                                                         |
+| ---------------- | ------ | --------------------------------------------------------------------------------------------------- |
+| presentationName | String | Id of the presentation                                                                              |
+| originalFilename | String | Name of the uploaded file                                                                           |
+| pageIds          | String | Since 4.1: comma-separated list of the page id of each page of the presentation, in page order     |
+
+**PresentationPagesInsertedEvent** (since 4.1, recorded when pages are inserted into a presentation)
+
+| Attribute        | Type   | Description                                                                                          |
+| ---------------- | ------ | ---------------------------------------------------------------------------------------------------- |
+| presentationName | String | Id of the presentation                                                                               |
+| pageIds          | String | Comma-separated list of the page id of each page of the presentation after the insert, in page order |
+
+The pages of a presentation are listed by its last `ConversionCompletedEvent` or `PresentationPagesInsertedEvent`.
+
+**GotoSlideEvent**
+
+| Attribute        | Type    | Description                                                                         |
+| ---------------- | ------- | ----------------------------------------------------------------------------------- |
+| presentationName | String  | Id of the presentation                                                              |
+| id               | String  | Since 4.1: page id of the page shown. Before: `<presentationName>/<pageNumber>`     |
+| slide            | Integer | 0-based position of the page in the presentation when it was shown (unchanged)     |
+
+**ResizeAndMoveSlideEvent**
+
+| Attribute                                  | Type   | Description                                                                     |
+| ------------------------------------------ | ------ | ------------------------------------------------------------------------------- |
+| presentationName                           | String | Id of the presentation                                                          |
+| id                                         | String | Since 4.1: page id of the page. Before: `<presentationName>/<pageNumber>`       |
+| xOffset, yOffset, widthRatio, heightRatio  | Float  | Pan and zoom of the page (unchanged)                                            |
+
+**Whiteboard events** (`module="WHITEBOARD"`, for example `AddTldrawShapeEvent`, `DeleteTldrawShapeEvent` and `WhiteboardCursorMoveEvent`)
+
+| Attribute    | Type    | Description                                                                                    |
+| ------------ | ------- | ---------------------------------------------------------------------------------------------- |
+| presentation | String  | Id of the presentation of the page                                                             |
+| whiteboardId | String  | Since 4.1: page id of the page. Before: `<presentationName>/<pageNumber>`                      |
+| pageNumber   | Integer | 0-based position of the page in the presentation when the event happened (unchanged)          |
+
+The presentation files of a recording are named by the page id: `presentation/{presentationName}/svgs/slide{pageId}.svg`, `presentation/{presentationName}/textfiles/slide-{pageId}.txt` and `presentation/{presentationName}/thumbnails/thumb-{pageId}.png`, and the keys of `presentation_text.json` are `slide-{pageId}`. In earlier recordings the same files are named by the 1-based page number (`slide{pageNumber}.svg`, `slide-{pageNumber}.txt`, `thumb-{pageNumber}.png`).
 
 ### Voice
 
