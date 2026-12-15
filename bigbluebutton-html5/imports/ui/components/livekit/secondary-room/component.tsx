@@ -34,7 +34,6 @@ interface SecondaryLiveKitRoomProps {
   membership: LiveKitRoomRow;
   membershipKey?: MembershipKey;
   recordingOnly?: boolean;
-  recordingEnabled?: boolean;
   // When true, attaches the LK audio bridge to this Room.
   // Required for purposes that expect the user to publish audio into the
   // secondary room with controls in the main room.
@@ -54,7 +53,6 @@ const SecondaryLiveKitRoom: React.FC<SecondaryLiveKitRoomProps> = ({
   membershipKey,
   attachToAudioBridge = false,
   recordingOnly = false,
-  recordingEnabled = true,
   onReconnectExhausted,
   onTerminalDisconnect,
 }) => {
@@ -80,7 +78,7 @@ const SecondaryLiveKitRoom: React.FC<SecondaryLiveKitRoomProps> = ({
     if (!recordingOnly) return undefined;
     const name = membership.roomName;
     const update = () => {
-      const connected = recordingEnabled && room.state === ConnectionState.Connected;
+      const connected = room.state === ConnectionState.Connected;
       originalAudio.setRoom(name, connected ? room : undefined);
     };
     room.on(RoomEvent.ConnectionStateChanged, update);
@@ -89,11 +87,11 @@ const SecondaryLiveKitRoom: React.FC<SecondaryLiveKitRoomProps> = ({
       room.off(RoomEvent.ConnectionStateChanged, update);
       originalAudio.setRoom(name);
     };
-  }, [room, recordingOnly, recordingEnabled, membership.roomName]);
+  }, [room, recordingOnly, membership.roomName]);
 
   const reportRecordingRoomFailure = useCallback(() => {
-    if (recordingEnabled) originalAudio.setRoom(membership.roomName);
-  }, [membership.roomName, recordingEnabled]);
+    originalAudio.setRoom(membership.roomName);
+  }, [membership.roomName]);
 
   // Bridge attachment
   useEffect(() => {

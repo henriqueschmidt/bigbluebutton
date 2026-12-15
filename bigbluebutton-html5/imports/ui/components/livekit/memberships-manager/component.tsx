@@ -18,18 +18,16 @@ const OriginalAudioRoom: React.FC<{ membership: LiveKitRoomRow }> = ({ membershi
   const { recordingPolicies } = MeetingStaticDataStore.getMeetingData();
   const capturing = recording?.meeting_recording[0]?.isRecording
     || recordingPolicies?.recordFullDurationMedia;
-  return (
-    <SecondaryLiveKitRoom membership={membership} recordingOnly recordingEnabled={!!capturing} />
-  );
+  return capturing ? <SecondaryLiveKitRoom membership={membership} recordingOnly /> : null;
 };
 
-const renderMembership = (m: LiveKitRoomRow, primaryRoom?: string) => {
+const renderMembership = (m: LiveKitRoomRow) => {
   const key = `${m.purpose}:${m.roomName}`;
 
   switch (m.purpose) {
     case 'audio-original':
       if (isMobile) return null;
-      return m.roomName === `audio-original:${primaryRoom}`
+      return m.roomName === `audio-original:${MeetingStaticDataStore.getMeetingData().meetingId}`
         ? <OriginalAudioRoom key={key} membership={m} />
         : <SecondaryLiveKitRoom key={key} membership={m} recordingOnly />;
     case 'primary':
@@ -56,9 +54,7 @@ const LiveKitMembershipsManager: React.FC = () => {
 
   if (!shouldUseLiveKit) return null;
 
-  const primaryRoom = memberships.find((m) => m.purpose === 'primary')?.roomName;
-
-  return <>{memberships.map((m) => renderMembership(m, primaryRoom))}</>;
+  return <>{memberships.map(renderMembership)}</>;
 };
 
 export default LiveKitMembershipsManager;
