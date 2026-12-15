@@ -23,7 +23,7 @@ index a404a54..7d2c2e9 100644
  
  		case "mediasoup", "":
 diff --git a/internal/webrtc/livekit/livekit.go b/internal/webrtc/livekit/livekit.go
-index dcb201a..dbe3c5f 100644
+index dcb201a..26a8239 100644
 --- a/internal/webrtc/livekit/livekit.go
 +++ b/internal/webrtc/livekit/livekit.go
 @@ -115,4 +115,7 @@ type trackFlowState struct {
@@ -34,21 +34,48 @@ index dcb201a..dbe3c5f 100644
 +
  	m                  sync.Mutex
  	ctx                context.Context
-@@ -1729,4 +1732,10 @@ func (w *LiveKitWebRTC) connectToRoom() error {
+@@ -1717,4 +1720,31 @@ func (w *LiveKitWebRTC) processKeyframeRequests() {
+ }
+ 
++// A pair of microphones can join together. Send other simultaneous
++// requests straight to the regular handshake instead of queueing them
++// behind a burst of single-PC offers.
++var singlePCJoins = make(chan struct{}, 2)
++
++// A fresh file normally gets its first subscription faster with one peer
++// connection. Bound that attempt so a stalled handshake does not cost the
++// SDK timeout plus a new SFU session. The SDK closes its transports on
++// timeout. Retry once with the regular connection before subscribing.
++func joinSinglePC(host, token string, cb *lksdk.RoomCallback, opts ...lksdk.ConnectOption) (*lksdk.Room, error) {
++	select {
++	case singlePCJoins <- struct{}{}:
++		defer func() { <-singlePCJoins }()
++	default:
++		return lksdk.ConnectToRoomWithToken(host, token, cb, opts...)
++	}
++
++	fast := append(opts, lksdk.WithSinglePeerConnection(), lksdk.WithConnectTimeout(500*time.Millisecond))
++	room, err := lksdk.ConnectToRoomWithToken(host, token, cb, fast...)
++	if !errors.Is(err, lksdk.ErrConnectionTimeout) {
++		return room, err
++	}
++
++	log.Warn("Single-PC handshake timed out, retrying with regular LiveKit signaling")
++	return lksdk.ConnectToRoomWithToken(host, token, cb, opts...)
++}
++
+ func (w *LiveKitWebRTC) connectToRoom() error {
+ 	token, err := w.buildRecorderToken(w.roomId, w.identity)
+@@ -1729,6 +1759,11 @@ func (w *LiveKitWebRTC) connectToRoom() error {
  		Debugf("Connecting to LiveKit room")
  
-+	opts := []lksdk.ConnectOption{lksdk.WithAutoSubscribe(false)}
++	join := lksdk.ConnectToRoomWithToken
 +	if w.SinglePeerConnection {
-+		// Avoid a second negotiation for the first explicit subscription.
-+		opts = append(opts, lksdk.WithSinglePeerConnection())
++		join = joinSinglePC
 +	}
 +
  	connectStart := time.Now()
- 	room, err := lksdk.ConnectToRoomWithToken(w.cfg.Host, token,
-@@ -1744,5 +1753,5 @@ func (w *LiveKitWebRTC) connectToRoom() error {
- 			OnReconnected:            w.onReconnected,
- 		},
--		lksdk.WithAutoSubscribe(false),
-+		opts...,
- 	)
- 	appstats.ObserveLiveKitConnectDuration(time.Since(connectStart))
+-	room, err := lksdk.ConnectToRoomWithToken(w.cfg.Host, token,
++	room, err := join(w.cfg.Host, token,
+ 		&lksdk.RoomCallback{
+ 			ParticipantCallback: lksdk.ParticipantCallback{
