@@ -18,6 +18,7 @@
 # with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
 
 require File.expand_path('../../../lib/recordandplayback', __FILE__)
+require_relative '../../lib/recordandplayback/original_audio'
 require 'logger'
 require 'optimist'
 require 'yaml'
@@ -266,7 +267,9 @@ remux_and_archive("#{webrtc_recorder_screenshare_dir}/#{meeting_id}", "#{target_
 remux_and_archive("#{webrtc_recorder_video_dir}/#{meeting_id}", "#{target_dir}/video/#{meeting_id}")
 remux_and_archive("#{webrtc_recorder_audio_dir}/#{meeting_id}", "#{target_dir}/audio")
 if original_audio_dir && File.directory?("#{original_audio_dir}/#{meeting_id}")
-  remux_and_archive("#{original_audio_dir}/#{meeting_id}", "#{target_dir}/audio-original")
+  original_archive = File.join(target_dir, 'audio-original')
+  remux_and_archive("#{original_audio_dir}/#{meeting_id}", original_archive)
+  BigBlueButton::OriginalAudio.validate(original_archive, BigBlueButton.logger)
 end
 
 # If this was the last (or only) segment in a recording, delete the original media files

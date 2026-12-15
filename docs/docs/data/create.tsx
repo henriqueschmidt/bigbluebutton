@@ -699,7 +699,7 @@ const createEndpointTableData = [
     "required": false,
     "type": "Boolean",
     "default": false,
-    "description": (<>For filter evaluation in a recorded LiveKit meeting, archive a second microphone track with browser voice processing disabled. Original tracks follow the normal audio recording policy and are stored under <code>recording/raw/&lt;meetingId&gt;/audio-original/</code>. Only the recorder can receive them. Playback uses the normal meeting audio. Breakout rooms inherit this setting. Supported desktop browsers request a microphone stream without echo cancellation, noise suppression or automatic gain control. Device and operating system processing may still apply. Before enabling this option, update bbb-web and Akka together and deploy the matching LiveKit SFU and WebRTC recorder configuration.</>)
+    "description": (<>For filter evaluation in a recorded LiveKit meeting, archive a second microphone track with browser voice processing disabled. Original tracks follow the normal audio recording policy and are stored under <code>recording/raw/&lt;meetingId&gt;/audio-original/</code>. Only the recorder can receive them. The client connects to the auxiliary room on microphone use. Files that fail decoding are kept separately under <code>audio-original-invalid/</code> in the same raw archive. Playback uses the normal meeting audio. Breakout rooms inherit this setting. Supported desktop browsers request a microphone stream without echo cancellation, noise suppression or automatic gain control. Device and operating system processing may still apply. Before enabling this option, update bbb-web and Akka together and deploy the matching LiveKit SFU and WebRTC recorder configuration.</>)
   },
   {
     "name": "recordFullDurationMedia",
