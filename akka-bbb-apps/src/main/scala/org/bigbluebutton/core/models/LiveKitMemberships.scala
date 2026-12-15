@@ -17,6 +17,8 @@ case class LiveKitMembership(
     mintNonce: Long = 0L
 ) {
   def roomRef: LiveKitRoomRef = LiveKitRoomRef(roomName, purpose)
+
+  def awaitingToken(nonce: Long): Boolean = token.isEmpty && mintNonce == nonce
 }
 
 object LiveKitMemberships {

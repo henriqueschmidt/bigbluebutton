@@ -131,7 +131,7 @@ object UsersApp {
     outGW: OutMsgRouter
   ): Unit = {
     LiveKitMemberships.removeByUser(liveMeeting.liveKitMemberships, userId).foreach { m =>
-      if (m.purpose != "primary") {
+      if (m.purpose == "breakout-listen") {
         // Explicit-return parity: without loggedOut the transferred row keeps
         // currentlyInMeeting=true (ghost user in the breakout) and the
         // media-group back-fill re-picks it. Enqueued before the media-group
@@ -139,6 +139,8 @@ object UsersApp {
         UserDAO.logOutTransferredUser(m.roomName, userId)
         // Clear every media-group enrollment this transferred listener holds in the breakout.
         MediaGroupUserDAO.deleteAllForUser(m.roomName, userId)
+      }
+      if (m.purpose != "primary") {
         outGW.send(MsgBuilder.buildRemoveLiveKitParticipantSysMsg(meetingId, m.roomName, m.userId))
       }
     }

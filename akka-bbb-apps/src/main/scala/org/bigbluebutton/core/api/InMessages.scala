@@ -128,7 +128,12 @@ case class SetPresenterInDefaultPodInternalMsg(presenterId: String) extends InMe
 /**
  * Deadline for a LK token mint
  */
-case class LiveKitMintTimeoutInternalMsg(userId: String, roomName: String, mintNonce: Long) extends InMessage
+case class LiveKitMintTimeoutInternalMsg(
+    userId: String, roomName: String, mintNonce: Long, attempt: Int = 1
+) extends InMessage {
+  def nextAttempt: Option[LiveKitMintTimeoutInternalMsg] =
+    if (attempt < 3) Some(copy(attempt = attempt + 1)) else None
+}
 
 /**
  * Sent by GraphqlActionsActor to inform MeetingActor that user disconnected

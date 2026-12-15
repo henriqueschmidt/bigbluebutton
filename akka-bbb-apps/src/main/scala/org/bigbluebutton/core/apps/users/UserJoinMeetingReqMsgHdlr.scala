@@ -5,7 +5,6 @@ import org.bigbluebutton.core.apps.breakout.BreakoutHdlrHelpers
 import org.bigbluebutton.core.apps.mediagroups.{ MediaGroupApp }
 import org.bigbluebutton.common2.msgs.LiveKitGrant
 import org.bigbluebutton.core.db.{BreakoutRoomDAO, NotificationDAO, UserDAO, UserStateDAO}
-import org.bigbluebutton.core.models.LiveKitMembership
 import org.bigbluebutton.core.domain.MeetingState2x
 import org.bigbluebutton.core.graphql.GraphqlMiddleware
 import org.bigbluebutton.core.models._
@@ -67,7 +66,7 @@ trait UserJoinMeetingReqMsgHdlr extends HandlerHelpers {
     val newRegUser = RegisteredUsers.updateUserJoin(liveMeeting.registeredUsers, regUser, joined = true)
     forceUserGraphqlReconnection(newRegUser)
     updateGraphqlDatabase(newRegUser)
-    generateLivekitToken(newRegUser, liveMeeting)
+    generateLivekitToken(newRegUser, msg.body.clientIsMobile)
     addBreakoutRoomsForLateUser(newRegUser, liveMeeting, state)
 
     newState
@@ -173,7 +172,7 @@ trait UserJoinMeetingReqMsgHdlr extends HandlerHelpers {
     NotificationDAO.insert(notifyUserEvent)
   }
 
-  private def generateLivekitToken(regUser: RegisteredUser, liveMeeting: LiveMeeting) = {
+  private def generateLivekitToken(regUser: RegisteredUser, mobile: Boolean) = {
     if (isUsingLiveKit(liveMeeting)) {
       val meetingId = liveMeeting.props.meetingProp.intId
       def addMembership(purpose: String, grant: LiveKitGrant): Unit = {
@@ -185,14 +184,13 @@ trait UserJoinMeetingReqMsgHdlr extends HandlerHelpers {
           metadata = buildLiveKitParticipantMetadata(liveMeeting),
           token = None,
         )
-        HandlerHelpers.requestLiveKitMembershipToken(liveMeeting, outGW, membership, regUser.name)
+        requestLiveKitMembershipToken(membership, regUser.name)
       }
       addMembership("primary", HandlerHelpers.buildLiveKitTokenGrant(
         room = meetingId, canPublish = true, canSubscribe = true
       ))
-      val props = liveMeeting.props
-      if (props.recordProp.record && props.recordProp.recordOriginalAudio &&
-          props.meetingProp.audioBridge == "livekit") {
+      val policy = liveMeeting.props.recordProp
+      if (!mobile && isUsingLiveKitAudio(liveMeeting) && policy.record && policy.recordOriginalAudio) {
         addMembership(HandlerHelpers.OriginalAudioPurpose, HandlerHelpers.buildOriginalAudioGrant(meetingId))
       }
     }
