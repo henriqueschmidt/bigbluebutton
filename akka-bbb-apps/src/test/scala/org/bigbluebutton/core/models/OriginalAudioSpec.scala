@@ -37,14 +37,24 @@ class OriginalAudioSpec extends AnyFlatSpec {
   private val request = LiveKitMembership("user", grant.room, HandlerHelpers.OriginalAudioPurpose,
     grant, LiveKitParticipantMetadata("group", "voice"), None, mintNonce = 42L)
 
-  "An original audio request" should "stop retrying after two retries, a response or a replacement" in {
+  "An original audio request" should "retry across a short outage and stop after three retries" in {
     val first = LiveKitMintTimeoutInternalMsg(request.userId, request.roomName, request.mintNonce)
     val second = first.nextAttempt.get
     val third = second.nextAttempt.get
-    assert(third.nextAttempt.isEmpty)
-    assert(request.awaitingToken(third.mintNonce))
-    assert(!request.copy(token = Some("received")).awaitingToken(second.mintNonce))
-    assert(!request.copy(mintNonce = 43L).awaitingToken(second.mintNonce))
+    val fourth = third.nextAttempt.get
+    assert(Seq(first, second, third).map(_.timeoutSeconds) == Seq(10, 20, 40))
+    assert(fourth.nextAttempt.isEmpty)
+    assert(request.matchesMint(fourth.mintNonce))
+    assert(!request.copy(mintNonce = 43L).matchesMint(second.mintNonce))
+  }
+
+  it should "keep a usable token during a refresh and invalidate stale timeouts on success" in {
+    val received = request.withToken("first")
+    assert(!received.matchesMint(request.mintNonce))
+    val refresh = LiveKitMintTimeoutInternalMsg(received.userId, received.roomName, received.mintNonce)
+    assert(received.token.contains("first"))
+    assert(received.matchesMint(refresh.nextAttempt.get.mintNonce))
+    assert(!received.withToken("next").matchesMint(refresh.mintNonce))
   }
 
   "Ending a breakout" should "remove both rooms for all listeners and leave the parent room intact" in {
