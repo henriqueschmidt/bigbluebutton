@@ -8,6 +8,7 @@ import OriginalAudioPublisher from '../imports/api/audio/client/bridge/original-
 const track = () => Object.assign(new EventTarget(), {
   readyState: 'live',
   enabled: true,
+  getSettings: () => ({}),
   stop() { this.readyState = 'ended'; },
   end() {
     this.stop();
@@ -121,4 +122,42 @@ test('waits for a new input after permission or constraint errors', async (t) =>
   await flush();
   t.mock.timers.tick(60000);
   assert.equal(capture.mock.callCount(), 2);
+});
+
+test('requests a transport only for the active microphone and releases demand on mute', async (t) => {
+  const { publisher, capture } = setup(t);
+  const changes = [];
+  const off = publisher.subscribe(() => changes.push(publisher.getRequestedRoom()));
+  const input = track();
+  assert.equal(publisher.getRequestedRoom(), undefined);
+  publisher.setMicrophone(input, 'group');
+  publisher.setMicrophone(input, 'group');
+  assert.equal(capture.mock.callCount(), 0);
+  input.muted = true;
+  input.dispatchEvent(new Event('mute'));
+  input.muted = false;
+  input.dispatchEvent(new Event('unmute'));
+  publisher.setMicrophone();
+  off();
+  publisher.setMicrophone(input, 'group');
+  assert.deepEqual(changes, ['audio-original:group', undefined, 'audio-original:group', undefined]);
+});
+
+[
+  { deviceId: 'different' }, { echoCancellation: true }, { noiseSuppression: true }, { autoGainControl: true },
+].forEach((settings) => {
+  test(`discards unexpected ${Object.keys(settings)[0]} without publishing or retrying`, async (t) => {
+    const {
+      capture, start, publish, report,
+    } = setup(t);
+    const input = Object.assign(track(), { getSettings: () => settings });
+    capture.mock.mockImplementation(async () => ({ getAudioTracks: () => [input] }));
+    start();
+    await flush();
+    assert.equal(input.readyState, 'ended');
+    t.mock.timers.tick(60000);
+    assert.equal(report.mock.callCount(), 1);
+    assert.equal(capture.mock.callCount(), 1);
+    assert.equal(publish.mock.callCount(), 0);
+  });
 });

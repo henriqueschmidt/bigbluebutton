@@ -18,6 +18,17 @@ export default class OriginalAudioPublisher {
 
   private meetingId?: string;
 
+  private requestedRoom?: string;
+
+  private readonly listeners = new Set<() => void>();
+
+  getRequestedRoom = (): string | undefined => this.requestedRoom;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
   private microphone?: MediaStreamTrack;
 
   private capture?: Capture;
@@ -54,8 +65,14 @@ export default class OriginalAudioPublisher {
 
   private sync = (): void => {
     const { meetingId, microphone, capture } = this;
-    const room = meetingId ? this.rooms.get(`audio-original:${meetingId}`) : undefined;
     const active = microphone?.readyState === 'live' && microphone.enabled && !microphone.muted;
+    // The microphone can become active before React has connected the recording room.
+    const requested = meetingId && active ? `audio-original:${meetingId}` : undefined;
+    if (this.requestedRoom !== requested) {
+      this.requestedRoom = requested;
+      this.listeners.forEach((listener) => listener());
+    }
+    const room = requested ? this.rooms.get(requested) : undefined;
     const deviceId = room && active ? this.dependencies.resolveDevice(microphone) : null;
     if (capture && capture.room === room && capture.deviceId === deviceId && capture.track?.readyState !== 'ended') {
       return;
@@ -116,6 +133,13 @@ export default class OriginalAudioPublisher {
       return;
     }
     this.capture.track = track;
+    // Missing settings are common on some devices. Reject a reported mismatch
+    // instead of labelling a processed or different input as original.
+    const settings = track.getSettings();
+    if ((settings.deviceId && settings.deviceId !== capture.deviceId)
+      || settings.autoGainControl || settings.noiseSuppression || settings.echoCancellation) {
+      throw new DOMException('Original audio capture settings differ from the request', 'OverconstrainedError');
+    }
     const ended = () => this.fail(capture, new Error('Original audio microphone track ended'));
     track.addEventListener('ended', ended, { once: true });
     if (track.readyState === 'ended') {
