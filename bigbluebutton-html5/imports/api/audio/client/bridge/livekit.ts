@@ -22,6 +22,7 @@ import {
   filterSupportedConstraints,
   destroyWasmProcessor,
   doGUM,
+  getCapturedAudioMode,
   isWasmProcessingEnabled,
 } from '/imports/api/audio/client/bridge/service';
 import {
@@ -33,9 +34,13 @@ import {
   type MembershipKey,
 } from '/imports/ui/services/livekit';
 import { getLiveKitStats } from '/imports/ui/services/livekit/stats';
+import MeetingStaticDataStore from '/imports/ui/core/singletons/meetingStaticData';
 import MediaStreamUtils from '/imports/utils/media-stream-utils';
+import { isMobile } from '/imports/utils/deviceInfo';
 import { LIVEKIT_AUDIO_PUBLISH_OPTIONS } from '/imports/ui/core/initial-values/meetingClientSettings';
 import originalAudio from './original-audio';
+import createAudioModeSubmitter from './audio-mode-submitter';
+import submitAudioEvent from './recording-events';
 import { consumeMuteCommand } from './mute-intent';
 
 const BRIDGE_NAME = 'livekit';
@@ -606,9 +611,44 @@ export default class LiveKitAudioBridge extends BaseAudioBridge {
     }, `LiveKit: microphone subscription status changed - ${trackSid} to ${status}`);
   }
 
+  private readonly submitMicrophoneMode = createAudioModeSubmitter(
+    ({ mode, room }) => submitAudioEvent('AudioProcessingModeChangedEvent', mode, room),
+    (error, { mode, room }) => {
+      logger.warn({
+        logCode: 'livekit_audio_mode_submission_failed',
+        extraInfo: { room, mode, error: error instanceof Error ? error.message : String(error) },
+      }, 'Could not process queued audio mode submission');
+    },
+  );
+
+  private recordMicrophoneMode(): void {
+    // Mode history is part of desktop audio filter evaluation.
+    if (isMobile) return;
+    const roomName = (this.activeMicRoom ?? this.primaryRoom)?.name;
+    if (!roomName) return;
+
+    // Static data describes the meeting the client joined. The server checks
+    // the recording policy of a transferred breakout microphone separately.
+    if (MeetingStaticDataStore.hasData()) {
+      const { meetingId, recordingPolicies } = MeetingStaticDataStore.getMeetingData();
+      if (roomName === meetingId && recordingPolicies?.record === false) return;
+    }
+
+    const [publication] = this.getLocalMicTrackPubs();
+    const track = publication?.track?.mediaStreamTrack;
+    if (!track) return;
+    this.submitMicrophoneMode({
+      room: roomName,
+      trackSid: publication.trackSid,
+      mode: getCapturedAudioMode(track),
+    });
+  }
+
   private stopOriginalAudio = (): void => originalAudio.setMicrophone();
 
   private syncOriginalAudio(): void {
+    // These lifecycle callbacks also track capture changes and retry unacknowledged submissions.
+    this.recordMicrophoneMode();
     const room = this.activeMicRoom ?? this.primaryRoom;
     const track = this.publicationTrack;
     const enabled = this.role === SENDRECV_ROLE && !this.shouldBeMuted && !track?.isMuted

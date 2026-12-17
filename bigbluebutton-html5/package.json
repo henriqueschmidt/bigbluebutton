@@ -13,6 +13,7 @@
     "build-dual": "NODE_ENV=production TARGET=default BBB_DUAL_BUILD=1 vite build --mode production",
     "build-safari": "NODE_ENV=production TARGET=safari vite build --mode production",
     "tscheck": "tsc",
+    "test:audio-mode-submitter": "node --test test/audio-mode-submitter.test.mjs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "lint:file": "eslint",
